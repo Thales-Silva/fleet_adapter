@@ -28,14 +28,19 @@ void FleetAdapter::initialize()
     ));
 
     std::string fleet_config_path = data_->node_->declare_parameter<std::string>("fleet_config_path", std::string(""));
+    
     if (fleet_config_path.empty())
         exit_with_exception("[ ERROR] No parameter fleet_config_path wasn't found in launch file.");
 
     std::string nav_graph_path = data_->node_->declare_parameter<std::string>("nav_graph_path", std::string(""));
+    
     if (nav_graph_path.empty())
         exit_with_exception("[ ERROR] No parameter nav_graph_path wasn't found in launch file.");
 
-    auto config = EasyFullControl::FleetConfiguration::from_config_files(fleet_config_path, nav_graph_path);
+    std::string server_uri = data_->node_->declare_parameter<std::string>("server_uri", std::string(""));
+    auto config = server_uri.empty() ? EasyFullControl::FleetConfiguration::from_config_files(fleet_config_path, nav_graph_path) :
+        EasyFullControl::FleetConfiguration::from_config_files(fleet_config_path, nav_graph_path, server_uri); 
+    
     if (!config.has_value())
         exit_with_exception("[ ERROR] Failed to load fleet_config_path and/or nav_graph_path.");
 
@@ -65,10 +70,10 @@ void FleetAdapter::initialize()
             
             name.push_back(i->first.as<std::string>());
             
-            if (!robot_i["namespace"].IsDefined())
-                exit_with_exception("[ ERROR] Parameter namespace of a robot wasn't found in configuration file.");
-
-            ns.push_back(robot_i["namespace"].as<std::string>());
+            if (robot_i["namespace"].IsDefined())
+                ns.push_back(robot_i["namespace"].as<std::string>());
+            else
+                ns.push_back("");
 
             initial_map_name.push_back(robot_i["initial_map"].as<std::string>());
             charger_name.push_back(robot_i["charger"].as<std::string>());
@@ -131,13 +136,8 @@ void FleetAdapter::addRobots()
                     RCLCPP_INFO(n->get_logger(), "Received action request [%s] for robot [%s]", 
                             category.c_str(), r->getName().c_str());
                     
-                    // exemplo simples
-                    if (category == "charge")
-                    {
-                        execution.underway("Starting charging");
-                        // lógica de carregamento
-                        execution.finished();
-                    }
+                    if (category == "lookup_target")
+                        r->lookupTarget(execution);
                     else
                         execution.error("Unknown action category");
                 }
@@ -147,7 +147,12 @@ void FleetAdapter::addRobots()
                 {}
             );
 
-            insertion.first->second->setOdom2RmfTransform(rmf_points, odom_points);
+            if (!insertion.first->second->setOdom2RmfTransform())
+            {
+                RCLCPP_WARN(data->node_->get_logger(), "Could not stablish a transform from odom to map for robot [%s]. "
+                "Could not add robot to the fleet.", name.c_str());
+                return;
+            }
             
             if (!insertion.first->second->startOdometrySubscriber())
             {
@@ -174,7 +179,7 @@ void FleetAdapter::addRobots()
             
             if (!insertion.first->second->getRobotHandlePtr())
             {
-                RCLCPP_INFO(data->node_->get_logger(), "Method add_robot() returned a nullptr."
+                RCLCPP_ERROR(data->node_->get_logger(), "Method add_robot() returned a nullptr."
                 " Robot [%s] could not be added to the fleet.", name.c_str());
                 return;
             }
@@ -182,7 +187,7 @@ void FleetAdapter::addRobots()
             insertion.first->second->startRobotUpdate();
         }
         else
-            RCLCPP_INFO(data->node_->get_logger(), "Failed to initialize."
+            RCLCPP_ERROR(data->node_->get_logger(), "Failed to initialize."
             " Robot [%s] could not be added to the fleet.", name.c_str());
     }; 
 

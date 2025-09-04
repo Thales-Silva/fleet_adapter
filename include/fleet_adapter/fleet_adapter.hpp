@@ -1,5 +1,5 @@
-#ifndef FLEET_ADAPTER_ROSI_HPP
-#define FLEET_ADAPTER_ROSI_HPP
+#ifndef FLEET_ADAPTER_HPP
+#define FLEET_ADAPTER_HPP
 
 #include <memory>
 
