@@ -26,11 +26,13 @@ namespace fleet_adapter
     typedef std::shared_ptr<RobotUpdateHandle> RobotUpdateHandlePtr;
     typedef rmf_fleet_adapter::agv::EasyFullControl::Destination Destination;
     typedef rmf_fleet_adapter::agv::EasyFullControl::CommandExecution CommandExecution;
+    typedef rmf_fleet_adapter::agv::RobotUpdateHandle::ActionExecution ActionExecution;
     typedef rmf_fleet_adapter::agv::EasyFullControl::NavigationRequest NavigationRequest;
     typedef rmf_fleet_adapter::agv::RobotUpdateHandle::ActivityIdentifier ActivityIdentifier;
     typedef rmf_fleet_adapter::agv::RobotUpdateHandle::ActivityIdentifierPtr ActivityIdentifierPtr;
     typedef rmf_fleet_adapter::agv::RobotUpdateHandle::ConstActivityIdentifierPtr ConstActivityIdentifierPtr;
     typedef nav2_msgs::action::NavigateToPose NavigateToPose;
+    typedef rclcpp_action::Client<NavigateToPose> NavigateToPoseClient;
     typedef rclcpp_action::ClientGoalHandle<NavigateToPose> NavGoalHandle;
 
     inline void exit_with_exception(std::string msg)
