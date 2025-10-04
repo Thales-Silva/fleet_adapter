@@ -28,18 +28,17 @@ bool Robot::initialize(const std::string& robot_ns,
     node_ = n_;
 
     std::string action_client_str = ns.empty() ? "/navigate_to_pose" : "/" + ns + "/navigate_to_pose";
+
     nav2_client_ = rclcpp_action::create_client<NavigateToPose>(node_, action_client_str);
 
-    RCLCPP_INFO(node_->get_logger(), "Blocking this thread until Nav2 action server of robot [%s] is up.", name.c_str());
-    
-    if (!nav2_client_->wait_for_action_server(std::chrono::milliseconds(5000)))
+    RCLCPP_WARN(node_->get_logger(), "Blocking this thread until Nav2 action server of robot [%s] is up.", name.c_str());
+    if (!nav2_client_->wait_for_action_server(std::chrono::milliseconds(15000)))
     {
         RCLCPP_ERROR(node_->get_logger(), "Robot [%s] initialization failed. " 
-            "Nav2 action server wasn't found after 5 seconds.", name.c_str());
+            "Nav2 action server wasn't found after 15 seconds.", name.c_str());
         return false;
     }
-
-    robot_state_ = std::make_shared<RobotState>(map_name, Eigen::Vector3d::Zero(), battery_soc);
+    RCLCPP_WARN(node_->get_logger(), "Found Nav2 action server of robot [%s].", name.c_str());
 
     map_frame = "map";
     odom_frame = "odom";
@@ -53,6 +52,8 @@ bool Robot::initialize(const std::string& robot_ns,
     tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
     tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
+    robot_state_ = std::make_shared<RobotState>(map_name, Eigen::Vector3d::Zero(), battery_soc);
+
     return true;
 }
 
@@ -62,11 +63,11 @@ bool Robot::setOdom2RmfTransform()
     try
     {
         t = tf_buffer_->lookupTransform(map_frame, odom_frame,
-            tf2::TimePointZero, tf2::durationFromSec(5));
+            tf2::TimePointZero, tf2::durationFromSec(10));
     }
     catch (const tf2::TransformException & ex)
     {
-        RCLCPP_ERROR(node_->get_logger(), "Could not transform odom to map after 5 seconds: %s", ex.what());
+        RCLCPP_ERROR(node_->get_logger(), "Could not transform odom to map after 10 seconds: %s", ex.what());
         return false;
     }
 
@@ -98,7 +99,7 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
         desired_pose.position().y(),
         0);
     
-    tf2::Transform t_rmf_d = t_rmf_map * tf2::Transform(q_rmf, p_rmf);
+    tf2::Transform t_rmf_d = t_rmf_map.inverse() * tf2::Transform(q_rmf, p_rmf);
 
     NavigateToPose::Goal goal = NavigateToPose::Goal();
     goal.pose.header.frame_id = "map";
@@ -175,96 +176,7 @@ void Robot::stop()
 void Robot::lookupTarget(ActionExecution &execution, tf2::Vector3 target_position,
     tf2::Vector3 target_ypr, double dist)
 {
-    // RCLCPP_INFO(node_->get_logger(), "LookupTarget action recieved.");
-    
-    // if (!lookuptarget_client_)
-    // {
-    //     execution.error("LookupTarget action server is down. "
-    //         "Robot cannot execute this task.");
-    //     return;
-    // }
 
-    // tf2::Quaternion q;
-    // q.setEuler(target_ypr[0], target_ypr[1], target_ypr[2]);
-
-    // tf2::Matrix3x3 m_d(q);
-    // tf2::Vector3 x_d = m_d.getColumn(0);
-    // tf2::Vector3 z_d = m_d.getColumn(2);
-    
-    // target_position += dist * x_d;
-    // x_d = -x_d;
-
-    // tf2::Vector3 y_d = z_d.cross(x_d);
-    
-    // m_d = tf2::Matrix3x3(x_d.x(), y_d.x(), z_d.x(),
-    //     x_d.y(), y_d.y(), z_d.y(),
-    //     x_d.z(), y_d.z(), z_d.z());
-
-    /* @info At this point, t_d is the homogeneous matrix transform from the desired pose to
-    * rmf i.e., t_rmf_d. We proceed to calculate t_robot_d = t_rmf_robot.inverse() * t_map_d
-    */
-    
-    // tf2::Transform t_d(m_d, x_d);
-    // {
-    //     std::lock_guard<std::mutex> lock(t_rmf_robot_mute);
-    //     t_d = t_rmf_robot.inverse() * t_d;
-    // }
-
-    // rosi_msgs::action::LookupTarget::Goal goal = rosi_msgs::action::LookupTarget::Goal();
-    // goal.target.header.stamp = node_->now();
-    // goal.target.header.frame_id = "map";
-    // tf2::toMsg(t_d, goal.target.pose);
-
-    // auto goal_options = LookupTargetClient::SendGoalOptions();
-
-    // goal_options.goal_response_callback =
-    // [this, execution](const LookupTargetGoalHandle::SharedPtr &handle_) -> void
-    // {
-    //     if (!handle_)
-    //         RCLCPP_ERROR(node_->get_logger(),
-    //         "LookupTarget goal was rejected by the robot [%s]", name.c_str());
-    //     else
-    //     {
-    //         RCLCPP_INFO(node_->get_logger(),
-    //         "LookupTarget goal was accepted by the robot [%s]", name.c_str());
-
-    //         lookuptarget_goal_handle_ = handle_;
-    //         action_exec_ = std::make_shared<ActionExecution>(execution);
-    //         activity_id_ = execution.identifier();
-    //     }
-    // };
-
-    // goal_options.result_callback =
-    // [this](const LookupTargetGoalHandle::WrappedResult &result) -> void
-    // {
-    //     switch (result.code)
-    //     {
-    //         case rclcpp_action::ResultCode::SUCCEEDED:
-    //         {
-    //             RCLCPP_WARN(node_->get_logger(),
-    //                 "LookupTarget goal succeeded for robot %s.", name.c_str());
-    //             action_exec_->finished();
-    //             break;
-    //         }
-
-    //         case rclcpp_action::ResultCode::ABORTED:
-    //             RCLCPP_ERROR(node_->get_logger(),
-    //                 "LookupTarget goal aborted for robot %s.", name.c_str());
-    //             action_exec_->error("Activity was aborted.");
-    //             break;
-
-    //         case rclcpp_action::ResultCode::CANCELED:
-    //             RCLCPP_ERROR(node_->get_logger(),
-    //                 "LookupTarget goal canceled for robot %s.", name.c_str());
-    //             action_exec_->error("Activity was canceled.");
-    //             break;
-            
-    //         default:
-    //             RCLCPP_ERROR(node_->get_logger(), "Unknown result code.");
-    //             break;
-    //     }
-    //     action_exec_.reset();
-    // };
 }
 
 RobotState Robot::getState()
@@ -290,7 +202,7 @@ bool Robot::startOdometrySubscriber()
         std::bind(&Robot::odometryCallback, this, std::placeholders::_1));
     
     std::unique_lock<std::mutex> lock(odom_cv_mute);
-    bool success = odom_cv.wait_for(lock, std::chrono::seconds(5), [this]() -> bool
+    bool success = odom_cv.wait_for(lock, std::chrono::seconds(10), [this]() -> bool
     {
         return odom_rcv;
     });
@@ -331,8 +243,8 @@ void Robot::odometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
     tf2::Matrix3x3(t_rmf_robot_cpy.getRotation()).getRPY(roll, pitch, yaw);
     {
         std::lock_guard<std::mutex> lock(robot_state_mute);
-        robot_state_->set_position(Eigen::Vector3d({t_rmf_robot_cpy.getOrigin()[0],
-            t_rmf_robot_cpy.getOrigin()[1],
+        robot_state_->set_position(Eigen::Vector3d({t_rmf_robot_cpy.getOrigin().x(),
+            t_rmf_robot_cpy.getOrigin().y(),
             yaw}));
     }
 
