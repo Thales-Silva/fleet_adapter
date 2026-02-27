@@ -117,78 +117,78 @@ void FleetAdapter::addRobots()
 
         auto robot = std::make_shared<Robot>();
 
-        if (robot->initialize(ns, name, charger_name, map_name, n_))
-        {
-            insertion.first->second = std::move(robot);
+        // if (robot->initialize(ns, name, charger_name, map_name, n_))
+        // {
+        //     insertion.first->second = std::move(robot);
 
-            RobotCallbacks robot_cbs(
-                [r = insertion.first->second, n = n_](Destination dest, CommandExecution cmd_execution) -> void
-                {
-                    r->navigate(dest, cmd_execution);
-                },
-                [r = insertion.first->second, n = n_](RobotUpdateHandle::ConstActivityIdentifierPtr id_) -> void
-                {
-                    r->stop();
-                },
-                [r = insertion.first->second, n = n_](const std::string& category, const nlohmann::json& description,
-                    RobotUpdateHandle::ActionExecution execution) -> void
-                {
-                    RCLCPP_INFO(n->get_logger(), "Received action request [%s] for robot [%s]", 
-                            category.c_str(), r->getName().c_str());
+        //     RobotCallbacks robot_cbs(
+        //         [r = insertion.first->second, n = n_](Destination dest, CommandExecution cmd_execution) -> void
+        //         {
+        //             r->navigate(dest, cmd_execution);
+        //         },
+        //         [r = insertion.first->second, n = n_](RobotUpdateHandle::ConstActivityIdentifierPtr id_) -> void
+        //         {
+        //             r->stop();
+        //         },
+        //         [r = insertion.first->second, n = n_](const std::string& category, const nlohmann::json& description,
+        //             RobotUpdateHandle::ActionExecution execution) -> void
+        //         {
+        //             RCLCPP_INFO(n->get_logger(), "Received action request [%s] for robot [%s]", 
+        //                     category.c_str(), r->getName().c_str());
                     
-                    if (category == "lookup_target")
-                        r->lookupTarget(execution);
-                    else
-                        execution.error("Unknown action category");
-                }
-            );
+        //             // if (category == "lookup_target")
+        //             //     r->lookupTarget(execution);
+        //             // else
+        //             //     execution.error("Unknown action category");
+        //         }
+        //     );
             
-            robot_cbs.with_localization(
-                {}
-            );
+        //     robot_cbs.with_localization(
+        //         {}
+        //     );
 
-            if (!insertion.first->second->setOdom2RmfTransform())
-            {
-                RCLCPP_WARN(data->node_->get_logger(), "Could not stablish a transform from odom to map for robot [%s]. "
-                "Could not add robot to the fleet.", name.c_str());
-                return;
-            }
+        //     if (!insertion.first->second->setOdom2RmfTransform())
+        //     {
+        //         RCLCPP_WARN(data->node_->get_logger(), "Could not stablish a transform from odom to map for robot [%s]. "
+        //         "Could not add robot to the fleet.", name.c_str());
+        //         return;
+        //     }
             
-            if (!insertion.first->second->startOdometrySubscriber())
-            {
-                RCLCPP_WARN(data->node_->get_logger(), "Robot [%s] odom topic is mute. Could not add robot to the fleet.", name.c_str());
-                return;
-            }
+        //     // if (!insertion.first->second->startOdometrySubscriber())
+        //     // {
+        //     //     RCLCPP_WARN(data->node_->get_logger(), "Robot [%s] odom topic is mute. Could not add robot to the fleet.", name.c_str());
+        //     //     return;
+        //     // }
 
-            RCLCPP_INFO(data->node_->get_logger(), "Adding robot [%s] to the map [%s] with intial pose x: %f, y: %f, phi: %f.",
-                name.c_str(),
-                insertion.first->second->getState().map().c_str(),
-                insertion.first->second->getState().position().x(),
-                insertion.first->second->getState().position().y(),
-                insertion.first->second->getState().position().z());
+        //     RCLCPP_INFO(data->node_->get_logger(), "Adding robot [%s] to the map [%s] with intial pose x: %f, y: %f, phi: %f.",
+        //         name.c_str(),
+        //         insertion.first->second->getState().map().c_str(),
+        //         insertion.first->second->getState().position().x(),
+        //         insertion.first->second->getState().position().y(),
+        //         insertion.first->second->getState().position().z());
 
-            RobotConfiguration robot_config(std::vector<std::string>(1, charger_name),
-                false,
-                0.3,
-                0.3);
+        //     RobotConfiguration robot_config(std::vector<std::string>(1, charger_name),
+        //         false,
+        //         0.3,
+        //         0.3);
             
-            insertion.first->second->getRobotHandlePtr() = data->fleet_handle_->add_robot(insertion.first->first,
-                insertion.first->second->getState(),
-                robot_config,
-                robot_cbs);
+        //     insertion.first->second->getRobotHandlePtr() = data->fleet_handle_->add_robot(insertion.first->first,
+        //         insertion.first->second->getState(),
+        //         robot_config,
+        //         robot_cbs);
             
-            if (!insertion.first->second->getRobotHandlePtr())
-            {
-                RCLCPP_ERROR(data->node_->get_logger(), "Method add_robot() returned a nullptr."
-                " Robot [%s] could not be added to the fleet.", name.c_str());
-                return;
-            }
+        //     if (!insertion.first->second->getRobotHandlePtr())
+        //     {
+        //         RCLCPP_ERROR(data->node_->get_logger(), "Method add_robot() returned a nullptr."
+        //         " Robot [%s] could not be added to the fleet.", name.c_str());
+        //         return;
+        //     }
 
-            insertion.first->second->startRobotUpdate();
-        }
-        else
-            RCLCPP_ERROR(data->node_->get_logger(), "Failed to initialize."
-            " Robot [%s] could not be added to the fleet.", name.c_str());
+        //     insertion.first->second->startRobotUpdate();
+        // }
+        // else
+        //     RCLCPP_ERROR(data->node_->get_logger(), "Failed to initialize."
+        //     " Robot [%s] could not be added to the fleet.", name.c_str());
     }; 
 
     for (size_t i = 0; i != name.size(); i++)

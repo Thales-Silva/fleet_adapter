@@ -6,9 +6,6 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 
-#include <nav2_msgs/action/navigate_to_pose.hpp>
-#include <nav_msgs/msg/odometry.hpp>
-
 #include <rmf_fleet_adapter/agv/Adapter.hpp>
 #include <rmf_fleet_adapter/agv/EasyFullControl.hpp>
 
@@ -31,15 +28,23 @@ namespace fleet_adapter
     typedef rmf_fleet_adapter::agv::RobotUpdateHandle::ActivityIdentifier ActivityIdentifier;
     typedef rmf_fleet_adapter::agv::RobotUpdateHandle::ActivityIdentifierPtr ActivityIdentifierPtr;
     typedef rmf_fleet_adapter::agv::RobotUpdateHandle::ConstActivityIdentifierPtr ConstActivityIdentifierPtr;
-    typedef nav2_msgs::action::NavigateToPose NavigateToPose;
-    typedef rclcpp_action::Client<NavigateToPose> NavigateToPoseClient;
-    typedef rclcpp_action::ClientGoalHandle<NavigateToPose> NavGoalHandle;
 
     inline void exit_with_exception(std::string msg)
     {
         rclcpp::shutdown();
         throw std::runtime_error(msg);
     }
+
+    struct RobotInitParameters
+    {
+        std::string robot_ns = "robot1";
+        std::string robot_name = "robot";
+        std::string charger_name = "charger";
+        std::string initial_map_name = "L1";
+        std::string host_ip = "0.0.0.0";
+        std::string username = "admin";
+        std::string password = "admin";
+    };
 }
 
 #endif

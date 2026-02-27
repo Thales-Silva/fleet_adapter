@@ -1,188 +1,79 @@
 #include <fleet_adapter/robot.hpp>
 
+using bosdyn::client::CreateStandardSDK;
+using bosdyn::client::RobotStateResultType;
+
 using namespace fleet_adapter;
 
 Robot::Robot() :
     odom_rcv(false),
     robot_update_running(false),
-    t_map_odom_running(false),
-    name(""),
     charger(""),
     map_name(""),
-    t_rmf_map(tf2::Transform::getIdentity()),
     battery_soc(0.99)
 {
 
 }
 
-bool Robot::initialize(const std::string& robot_ns,
-    const std::string& robot_name,
-    const std::string& charger_name,
-    const std::string& initial_map_name,
+bool Robot::initialize(const RobotInitParameters& param,
     rclcpp::Node::SharedPtr n_)
 {
-    name = robot_name;
-    ns = robot_ns;
-    charger = charger_name;
-    map_name = initial_map_name;
+    charger = param.charger_name;
+    map_name = param.initial_map_name;
+
     node_ = n_;
 
-    std::string action_client_str = ns.empty() ? "/navigate_to_pose" : "/" + ns + "/navigate_to_pose";
+    auto status = spotSetup(param.host_ip, param.username, param.password);
 
-    nav2_client_ = rclcpp_action::create_client<NavigateToPose>(node_, action_client_str);
-
-    RCLCPP_WARN(node_->get_logger(), "Blocking this thread until Nav2 action server of robot [%s] is up.", name.c_str());
-    if (!nav2_client_->wait_for_action_server(std::chrono::milliseconds(15000)))
-    {
-        RCLCPP_ERROR(node_->get_logger(), "Robot [%s] initialization failed. " 
-            "Nav2 action server wasn't found after 15 seconds.", name.c_str());
+    if (!status)
         return false;
-    }
-    RCLCPP_WARN(node_->get_logger(), "Found Nav2 action server of robot [%s].", name.c_str());
 
-    map_frame = "map";
-    odom_frame = "odom";
-
-    if (!ns.empty())
-    {
-        map_frame = ns + "/map";
-        odom_frame = ns + "/odom";
-    }
-
-    tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
-    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
-
-    robot_state_ = std::make_shared<RobotState>(map_name, Eigen::Vector3d::Zero(), battery_soc);
+    startRobotUpdate();
 
     return true;
+}
+
+bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
+    const std::string& username,
+    const std::string& password)
+{
+  client_sdk_ = CreateStandardSDK(host_ip + "_adapter");
+
+  auto robot_result = client_sdk_->CreateRobot(host_ip);
+  if (!robot_result)
+    return robot_result.status.Chain("Failed to create the robot.");
+  robot_ = robot_result.move();
+
+  auto status = robot_->Authenticate(username, password);
+  if (!status)
+    return status.Chain("Failed to authenticate with the robot.");
+
+  auto robot_state_client_resp =
+      robot_->EnsureServiceClient<bosdyn::client::RobotStateClient>();
+  if (!robot_state_client_resp)
+    return robot_state_client_resp.status.Chain(
+        "Could not create the robot state client.");
+  robot_state_client_ = robot_state_client_resp.response;
+
+  std::cout << "Interface with robot on host_ip " << host_ip
+            << " created and authenticated." << std::endl;
+
+  return {bosdyn::client::SDKErrorCode::Success};
 }
 
 bool Robot::setOdom2RmfTransform()
 {
-    geometry_msgs::msg::TransformStamped t;
-    try
-    {
-        t = tf_buffer_->lookupTransform(map_frame, odom_frame,
-            tf2::TimePointZero, tf2::durationFromSec(10));
-    }
-    catch (const tf2::TransformException & ex)
-    {
-        RCLCPP_ERROR(node_->get_logger(), "Could not transform odom to map after 10 seconds: %s", ex.what());
-        return false;
-    }
-
-    std::lock_guard<std::mutex> lock(t_map_odom_mute);
-    tf2::fromMsg(t.transform, t_map_odom);
-
     return true;
-}
-
-void Robot::startOdom2RmfThread()
-{
-    if (!t_map_odom_thread.joinable())
-    {
-        t_map_odom_running = true;
-        t_map_odom_thread = std::thread([&]() -> void
-        {
-            while (t_map_odom_running)
-                setOdom2RmfTransform();
-        });
-    }
 }
 
 void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
 {
-    tf2::Quaternion q_rmf;
-    q_rmf.setRPY(0.0, 0.0, desired_pose.yaw());
-
-    tf2::Vector3 p_rmf(desired_pose.position().x(),
-        desired_pose.position().y(),
-        0);
     
-    tf2::Transform t_rmf_d = t_rmf_map.inverse() * tf2::Transform(q_rmf, p_rmf);
-
-    NavigateToPose::Goal goal = NavigateToPose::Goal();
-    goal.pose.header.frame_id = "map";
-    goal.pose.header.stamp = node_->get_clock()->now();
-    tf2::toMsg(t_rmf_d, goal.pose.pose);
-
-    auto goal_options = NavigateToPoseClient::SendGoalOptions();
-
-    goal_options.goal_response_callback =
-    [this, cmd_exec](const NavGoalHandle::SharedPtr &handle_) -> void
-    {
-        if (!handle_)
-            RCLCPP_ERROR(node_->get_logger(),
-            "Navigation goal was rejected by server on robot [%s]", name.c_str());
-        else
-        {
-            RCLCPP_INFO(node_->get_logger(),
-            "Navigation goal was accepted by server on robot [%s]", name.c_str());
-
-            nav_goal_handle_ = handle_;
-            cmd_exec_ = std::make_shared<CommandExecution>(cmd_exec);
-            activity_id_ = cmd_exec.identifier();
-        }
-    };
-
-    goal_options.result_callback =
-    [this](const NavGoalHandle::WrappedResult &result) -> void
-    {
-        switch (result.code)
-        {
-            case rclcpp_action::ResultCode::SUCCEEDED:
-            {
-                RCLCPP_WARN(node_->get_logger(),
-                    "Navigation goal succeeded for robot %s.", name.c_str());
-                cmd_exec_->finished();
-                break;
-            }
-
-            case rclcpp_action::ResultCode::ABORTED:
-                RCLCPP_ERROR(node_->get_logger(),
-                    "Navigation goal aborted for robot %s.", name.c_str());
-                cmd_exec_->finished();
-                break;
-
-            case rclcpp_action::ResultCode::CANCELED:
-                RCLCPP_ERROR(node_->get_logger(),
-                    "Navigation goal canceled for robot %s.", name.c_str());
-                cmd_exec_->finished();
-                break;
-            
-            default:
-                RCLCPP_ERROR(node_->get_logger(), "Unknown result code.");
-                break;
-        }
-        cmd_exec_.reset();   
-    };
-
-    nav2_client_->async_send_goal(goal, goal_options);
 }
 
 void Robot::stop()
 {
-    {
-        std::lock_guard<std::mutex> lock(nav_goal_handle_mute);
-        if (nav_goal_handle_)
-        {
-            RCLCPP_WARN(node_->get_logger(), "navigate action canceled.");
-            nav2_client_->async_cancel_goal(nav_goal_handle_);
-            nav_goal_handle_.reset();
-        }
-    }
-}
 
-void Robot::lookupTarget(ActionExecution &execution, tf2::Vector3 target_position,
-    tf2::Vector3 target_ypr, double dist)
-{
-
-}
-
-RobotState Robot::getState()
-{
-    std::lock_guard<std::mutex> lock(robot_state_mute);
-    return *robot_state_;
 }
 
 std::string Robot::getName()
@@ -195,104 +86,78 @@ EasyRobotUpdateHandlePtr& Robot::getRobotHandlePtr()
     return robot_handle_;
 }
 
-bool Robot::startOdometrySubscriber()
-{
-    std::string odom_topic_str = ns.empty() ? "/odom" : "/" + ns + "/odom";
-    odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(odom_topic_str, rclcpp::QoS(5),
-        std::bind(&Robot::odometryCallback, this, std::placeholders::_1));
-    
-    std::unique_lock<std::mutex> lock(odom_cv_mute);
-    bool success = odom_cv.wait_for(lock, std::chrono::seconds(10), [this]() -> bool
-    {
-        return odom_rcv;
-    });
-
-    if (!success)
-    {
-        RCLCPP_WARN(node_->get_logger(), "Timeout waiting for first odometry message.");
-        return false;
-    }
-
-    return true;
-}
-
-void Robot::odometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
-{
-    tf2::Quaternion q_odom_robot(msg->pose.pose.orientation.x,
-        msg->pose.pose.orientation.y,
-        msg->pose.pose.orientation.z,
-        msg->pose.pose.orientation.w);
-
-    tf2::Vector3 p_odom_robot(msg->pose.pose.position.x,
-        msg->pose.pose.position.y,
-        msg->pose.pose.position.z);
-    
-    tf2::Transform t_map_odom_cpy;
-    {
-        std::lock_guard<std::mutex> lock(t_map_odom_mute);
-        t_map_odom_cpy = t_map_odom;
-    }
-
-    tf2::Transform t_rmf_robot_cpy = t_rmf_map * t_map_odom_cpy * tf2::Transform(q_odom_robot, p_odom_robot);
-    {
-        std::lock_guard<std::mutex> lock(t_rmf_robot_mute);
-        t_rmf_robot = t_rmf_robot_cpy;
-    }
-    
-    double roll, pitch, yaw;
-    tf2::Matrix3x3(t_rmf_robot_cpy.getRotation()).getRPY(roll, pitch, yaw);
-    {
-        std::lock_guard<std::mutex> lock(robot_state_mute);
-        robot_state_->set_position(Eigen::Vector3d({t_rmf_robot_cpy.getOrigin().x(),
-            t_rmf_robot_cpy.getOrigin().y(),
-            yaw}));
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(odom_cv_mute);
-        if (!odom_rcv)
-        {
-            odom_rcv = true;
-            odom_cv.notify_all();
-        }
-    }
-}
-
 void Robot::robotUpdateThread()
-{
-    while (robot_update_running && rclcpp::ok())
+{ 
+    while (robot_update_running)
     {
-        if (robot_handle_)
-        {
-            std::lock_guard<std::mutex> lock(robot_state_mute);
-            robot_handle_->update(*robot_state_, activity_id_);
+        const std::unique_ptr<RobotState> rmf_state_ = getRmfRobotStates();
+        
+        if (rmf_state_)
+        {        
+            if (robot_handle_)
+                robot_handle_->update(*rmf_state_, activity_id_);
+            else
+                std::cerr << "Trying to use robot_handle_ while its null." << std::endl;
         }
         else
-            RCLCPP_ERROR(node_->get_logger(), "Trying to use robot_handle_ while its null.");
-        
+            std::cerr << "Failed to get robot states." << std::endl;
+
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
     return;
 }
 
+const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
+{
+    RobotStateResultType state;    
+    {
+        std::lock_guard<std::mutex> lock(robot_state_client_mute);
+        if (!robot_state_client_)
+            return nullptr;
+        state = robot_state_client_->GetRobotState();
+    }
+
+    if (!state.response.robot_state().has_kinematic_state() || !state.response.robot_state().has_power_state())
+        return nullptr;
+
+    const auto& transform_snapshot = state.response.robot_state().kinematic_state().transforms_snapshot();
+    bosdyn::api::SE2Pose t_odom_body;
+    
+    if (!bosdyn::api::get_a_tform_b(transform_snapshot,
+        bosdyn::api::kVisionFrame,
+        bosdyn::api::kBodyFrame,
+        &t_odom_body))
+        return nullptr;
+
+    const Eigen::Vector3d se2_pose({t_odom_body.position().x(),
+        t_odom_body.position().y(),
+        t_odom_body.angle()
+    });
+    
+    const auto& power_state = state.response.robot_state().power_state();
+
+    std::cerr << se2_pose.transpose() << "\n";
+
+    return std::make_unique<RobotState>(map_name, se2_pose,
+        power_state.locomotion_charge_percentage().value()/100.0);
+}
+
 void Robot::startRobotUpdate()
 {
-    if (!robot_update_thread.joinable())
+    if (robot_update_running || !robot_state_client_)
     {
-        robot_update_running = true;
-        robot_update_thread = std::thread(std::bind(&Robot::robotUpdateThread, this));
+        std::cerr << "Failed to start robot update thread. Or the thread "
+            "is already running or robot_state_client_ is nullptr." << std::endl;
+        return;
     }
+    
+    robot_update_running = true;
+    robot_update_thread = std::thread(std::bind(&Robot::robotUpdateThread, this));
 }
 
 Robot::~Robot()
 {
-    if (t_map_odom_thread.joinable())
-    {
-        t_map_odom_running = false;
-        t_map_odom_thread.join();
-    }
-
     if (robot_update_thread.joinable())
     {
         robot_update_running = false;
