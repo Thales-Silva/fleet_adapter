@@ -14,6 +14,9 @@
 #include <bosdyn/client/robot/robot.h>
 #include <bosdyn/client/sdk/client_sdk.h>
 #include <bosdyn/client/robot_state/robot_state_client.h>
+#include <bosdyn/client/robot_command/robot_command_client.h>
+#include <bosdyn/client/lease/lease_client.h>
+#include <bosdyn/client/lease/lease_keepalive.h>
 
 #include <bosdyn/common/status.h>
 
@@ -30,7 +33,11 @@ namespace fleet_adapter
         private:
             std::unique_ptr<bosdyn::client::ClientSdk> client_sdk_;
             std::unique_ptr<bosdyn::client::Robot> robot_;
+            std::unique_ptr<::bosdyn::client::LeaseKeepAlive> lease_keep_alive_;
+
             bosdyn::client::RobotStateClient* robot_state_client_ = nullptr;
+            bosdyn::client::RobotCommandClient* robot_cmd_client_ = nullptr;
+            bosdyn::client::LeaseClient* robot_lease_client_ = nullptr;
 
             rclcpp::Node::SharedPtr node_;
 
@@ -58,6 +65,11 @@ namespace fleet_adapter
             bosdyn::common::Status spotSetup(const std::string& host_ip,
                 const std::string& username,
                 const std::string& password);
+
+            bosdyn::common::Status acquireBodyLease();
+
+            bosdyn::common::Status returnBodyLease();
+
 
             /** @brief This function constantly updates RMF about the robot SE2 pose 
             * getRmfRobotStates(). All the information is gathered directly via 

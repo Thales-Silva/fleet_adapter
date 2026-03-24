@@ -1,3 +1,7 @@
+#include <bosdyn/api/lease.pb.h>
+#include <bosdyn/client/lease/lease_client.h>
+#include <bosdyn/client/robot_command/robot_command_client.h>
+#include <bosdyn/common/status.h>
 #include <fleet_adapter/robot.hpp>
 
 using bosdyn::client::CreateStandardSDK;
@@ -37,28 +41,78 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
     const std::string& username,
     const std::string& password)
 {
-  client_sdk_ = CreateStandardSDK(host_ip + "_adapter");
+    client_sdk_ = CreateStandardSDK(host_ip + "_adapter");
 
-  auto robot_result = client_sdk_->CreateRobot(host_ip);
-  if (!robot_result)
-    return robot_result.status.Chain("Failed to create the robot.");
-  robot_ = robot_result.move();
+    auto robot_result = client_sdk_->CreateRobot(host_ip);
+    if (!robot_result)
+        return robot_result.status.Chain("Failed to create the robot.");
+    robot_ = robot_result.move();
 
-  auto status = robot_->Authenticate(username, password);
-  if (!status)
-    return status.Chain("Failed to authenticate with the robot.");
+    auto status = robot_->Authenticate(username, password);
+    if (!status)
+        return status.Chain("Failed to authenticate with the robot.");
 
-  auto robot_state_client_resp =
-      robot_->EnsureServiceClient<bosdyn::client::RobotStateClient>();
-  if (!robot_state_client_resp)
-    return robot_state_client_resp.status.Chain(
-        "Could not create the robot state client.");
-  robot_state_client_ = robot_state_client_resp.response;
+    auto robot_state_client_resp = robot_->EnsureServiceClient<bosdyn::client::RobotStateClient>();
+    if (!robot_state_client_resp.status)
+        return robot_state_client_resp.status.Chain( "Could not create the robot state client.");
+    robot_state_client_ = robot_state_client_resp.response;
 
-  std::cout << "Interface with robot on host_ip " << host_ip
-            << " created and authenticated." << std::endl;
+    auto robot_cmd_client_resp = robot_->EnsureServiceClient<bosdyn::client::RobotCommandClient>(
+        bosdyn::client::RobotCommandClient::GetDefaultServiceName());
+    if (!robot_cmd_client_resp.status)
+        return robot_cmd_client_resp.status.Chain( "Could not create the robot command client.");
+    robot_cmd_client_ = robot_cmd_client_resp.response;
+        
+    auto timesync_endpoint_resp = robot_->StartTimeSyncAndGetEndpoint();
+    if (!timesync_endpoint_resp.status)
+        return timesync_endpoint_resp.status.Chain( "Could not get the robot's timesync endpoint.");
+    robot_cmd_client_->AddTimeSyncEndpoint(timesync_endpoint_resp.response);
 
-  return {bosdyn::client::SDKErrorCode::Success};
+    auto robot_lease_client_resp = robot_->EnsureServiceClient<bosdyn::client::LeaseClient>(bosdyn::client::kBodyResource);
+    if (!robot_lease_client_resp)
+        return robot_lease_client_resp.status.Chain("Could not create the lease client.");
+    robot_lease_client_ = robot_lease_client_resp.response;
+
+    std::cout << "Interface with robot on host_ip " << host_ip
+        << " created and authenticated." << std::endl;
+
+    return bosdyn::common::Status(::bosdyn::client::SDKErrorCode::Success);
+}
+
+bosdyn::common::Status Robot::acquireBodyLease()
+{
+    if (!robot_lease_client_)
+        return bosdyn::common::Status(::bosdyn::client::SDKErrorCode::GenericSDKError);
+    
+    auto lease_result = robot_lease_client_->AcquireLease(bosdyn::client::kBodyResource);
+    if (!lease_result)
+        return lease_result.status.Chain("Could not acquire body lease.");
+
+    lease_keep_alive_ = std::make_unique<::bosdyn::client::LeaseKeepAlive>(robot_lease_client_);
+    std::cout << "------Acquired Body Lease" << std::endl;
+
+    return bosdyn::common::Status(::bosdyn::client::SDKErrorCode::Success);
+}
+
+bosdyn::common::Status Robot::returnBodyLease()
+{
+    lease_keep_alive_->StopKeepAliveThread();
+
+    auto lease_wallet = robot_->GetWallet();
+    auto body_lease_result = lease_wallet->GetOwnedLeaseProto(bosdyn::client::kBodyResource);
+    if (!body_lease_result)
+        return body_lease_result.status.Chain("Could not get owned body lease proto.");
+    auto body_lease = body_lease_result.move();
+
+    bosdyn::api::ReturnLeaseRequest return_lease_request;
+    *return_lease_request.mutable_lease() = body_lease;
+    auto return_lease_result = robot_lease_client_->ReturnLease(return_lease_request);
+    
+    if (!return_lease_result)
+        return return_lease_result.status.Chain("Failed to return body lease.");
+    std::cout << "------Returned Body Lease" << std::endl;
+
+    return ::bosdyn::common::Status(::bosdyn::client::SDKErrorCode::Success);
 }
 
 bool Robot::setOdom2RmfTransform()
