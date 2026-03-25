@@ -1,10 +1,12 @@
 #include <bosdyn/api/basic_command.pb.h>
 #include <bosdyn/api/geometry.pb.h>
+#include <bosdyn/api/robot_command.pb.h>
 #include <bosdyn/client/robot_command/robot_command_builder.h>
 #include <cstddef>
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <chrono>
+#include <thread>
 
 using bosdyn::client::CreateStandardSDK;
 using bosdyn::client::RobotStateResultType;
@@ -207,9 +209,32 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
     auto commmand_result = bosdyn::client::TrajectoryCommand(target_pose,
         bosdyn::api::kOdomFrame);
     
-    cmd_client_->RobotCommandAsync(commmand_result, nullptr, timesync_endpoint_,
+    auto cmd_response = cmd_client_->RobotCommandAsync(commmand_result, nullptr, timesync_endpoint_,
         std::chrono::system_clock::now() + std::chrono::seconds(10));
-        
+
+    // // cmd_response.
+    // bosdyn::api::RobotCommandRequest req;
+    // req.mutable_command()->CopyFrom(commmand_result);
+
+    // auto a = cmd_client_->RobotCommandAsync(req);
+    // a.get().response.robot_command_id();
+
+    bosdyn::api::RobotCommandFeedbackRequest feedback_request;
+    feedback_request.set_robot_command_id(cmd_response.get().response.robot_command_id());
+
+    std::thread t(
+        [&]()->void
+        {
+
+        }
+    );
+    
+    // cmd_client_->RobotCommandAsync(commmand_result, nullptr, timesync_endpoint_,
+    //     std::chrono::system_clock::now() + std::chrono::seconds(10));
+    // commmand_result.mutable_full_body_command();
+    // cmd_client_->RobotCommandAsync(commmand_result.);
+    
+
     // lease_client_->GetLeaseWallet()->GetLease(const std::string &resource)
     
     // cmd_client_->RobotCommandFeedbackAsync(::bosdyn::api::RobotCommandFeedbackRequest &request)
