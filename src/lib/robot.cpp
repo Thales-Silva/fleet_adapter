@@ -1,3 +1,7 @@
+#include <bosdyn/api/basic_command.pb.h>
+#include <bosdyn/api/geometry.pb.h>
+#include <bosdyn/client/robot_command/robot_command_builder.h>
+#include <cstddef>
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <chrono>
@@ -58,7 +62,7 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
     auto state_client_resp = robot_->EnsureServiceClient<bosdyn::client::RobotStateClient>();
     if (!state_client_resp.status)
         return state_client_resp.status.Chain( "Could not create the robot state client.");
-    state_client_ = state_client_resp.response;
+    state_client_ = state_client_resp.move();
 
     std::cout << "Robot state client created." << std::endl;
 
@@ -66,7 +70,7 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
         bosdyn::client::RobotCommandClient::GetDefaultServiceName());
     if (!cmd_client_result.status)
         return cmd_client_result.status.Chain( "Could not create the robot command client.");
-    cmd_client_ = cmd_client_result.response;
+    cmd_client_ = cmd_client_result.move();
 
     std::cout << "Robot command client created." << std::endl;
         
@@ -74,13 +78,14 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
     if (!timesync_endpoint_result.status)
         return timesync_endpoint_result.status.Chain( "Could not get the robot's timesync endpoint.");
     cmd_client_->AddTimeSyncEndpoint(timesync_endpoint_result.response);
+    timesync_endpoint_ = timesync_endpoint_result.move();
     
     std::cout << "Timesync endpoint created." << std::endl;
 
     auto lease_client_result = robot_->EnsureServiceClient<bosdyn::client::LeaseClient>(bosdyn::client::kBodyResource);
     if (!lease_client_result)
         return lease_client_result.status.Chain("Could not create the lease client.");
-    lease_client_ = lease_client_result.response;
+    lease_client_ = lease_client_result.move();
 
     std::cout << "Robot lease client created." << std::endl;
 
@@ -88,7 +93,7 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
         bosdyn::client::EstopClient::GetDefaultServiceName());
     if (!estop_client_result)
         return estop_client_result.status.Chain("Could not create the E-Stop client.");
-    estop_client_ = estop_client_result.response;
+    estop_client_ = estop_client_result.move();
     
     std::cout << "Robot E-Stop client created." << std::endl;
     
@@ -131,6 +136,8 @@ bosdyn::common::Status Robot::acquireBodyLease()
     auto lease_result = lease_client_->AcquireLease(bosdyn::client::kBodyResource);
     if (!lease_result)
         return lease_result.status.Chain("Could not acquire body lease.");
+
+    // auto lease = lease_result.response.lease();
 
     lease_keep_alive_ = std::make_unique<bosdyn::client::LeaseKeepAlive>(lease_client_);
 
@@ -189,7 +196,23 @@ bool Robot::setOdom2RmfTransform()
 
 void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
 {
+    bosdyn::api::Vec2 p;
+    p.set_x(desired_pose.position().x());
+    p.set_y(desired_pose.position().y());
+
+    bosdyn::api::SE2Pose target_pose;
+    target_pose.set_angle(desired_pose.yaw());
+    target_pose.set_allocated_position(&p);
     
+    auto commmand_result = bosdyn::client::TrajectoryCommand(target_pose,
+        bosdyn::api::kOdomFrame);
+    
+    cmd_client_->RobotCommandAsync(commmand_result, nullptr, timesync_endpoint_,
+        std::chrono::system_clock::now() + std::chrono::seconds(10));
+        
+    // lease_client_->GetLeaseWallet()->GetLease(const std::string &resource)
+    
+    // cmd_client_->RobotCommandFeedbackAsync(::bosdyn::api::RobotCommandFeedbackRequest &request)
 }
 
 void Robot::stop()
@@ -251,7 +274,8 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
         &t_odom_body))
         return nullptr;
 
-    const Eigen::Vector3d se2_pose({t_odom_body.position().x(),
+    const Eigen::Vector3d se2_pose({
+        t_odom_body.position().x(),
         t_odom_body.position().y(),
         t_odom_body.angle()
     });

@@ -1,6 +1,8 @@
 #ifndef ROBOT_HPP
 #define ROBOT_HPP
 
+#include <bosdyn/client/lease/lease.h>
+#include <bosdyn/client/time_sync/time_sync_helpers.h>
 #include <memory>
 #include <string>
 #include <mutex>
@@ -47,6 +49,7 @@ namespace fleet_adapter
             bosdyn::client::RobotCommandClient* cmd_client_ = nullptr;
             bosdyn::client::LeaseClient* lease_client_ = nullptr;
             bosdyn::client::EstopClient* estop_client_ = nullptr;
+            bosdyn::client::TimeSyncEndpoint* timesync_endpoint_ = nullptr;
 
             rclcpp::Node::SharedPtr node_;
 
