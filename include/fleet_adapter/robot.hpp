@@ -17,6 +17,9 @@
 #include <bosdyn/client/robot_command/robot_command_client.h>
 #include <bosdyn/client/lease/lease_client.h>
 #include <bosdyn/client/lease/lease_keepalive.h>
+#include <bosdyn/client/estop/estop_client.h>
+#include <bosdyn/client/estop/estop_endpoint.h>
+#include <bosdyn/client/estop/estop_keepalive.h>
 
 #include <bosdyn/common/status.h>
 
@@ -25,6 +28,7 @@
 
 #include <bosdyn/api/geometry.pb.h>
 #include <bosdyn/api/robot_state.pb.h>
+#include <bosdyn/api/estop.pb.h>
 
 namespace fleet_adapter
 {
@@ -33,11 +37,16 @@ namespace fleet_adapter
         private:
             std::unique_ptr<bosdyn::client::ClientSdk> client_sdk_;
             std::unique_ptr<bosdyn::client::Robot> robot_;
-            std::unique_ptr<::bosdyn::client::LeaseKeepAlive> lease_keep_alive_;
+      
+            std::unique_ptr<bosdyn::client::LeaseKeepAlive> lease_keep_alive_;
+            std::unique_ptr<bosdyn::client::EstopKeepAlive> estop_keep_alive_;
 
-            bosdyn::client::RobotStateClient* robot_state_client_ = nullptr;
-            bosdyn::client::RobotCommandClient* robot_cmd_client_ = nullptr;
-            bosdyn::client::LeaseClient* robot_lease_client_ = nullptr;
+            std::unique_ptr<bosdyn::client::EstopEndpoint> estop_endpoint_;
+
+            bosdyn::client::RobotStateClient* state_client_ = nullptr;
+            bosdyn::client::RobotCommandClient* cmd_client_ = nullptr;
+            bosdyn::client::LeaseClient* lease_client_ = nullptr;
+            bosdyn::client::EstopClient* estop_client_ = nullptr;
 
             rclcpp::Node::SharedPtr node_;
 
@@ -46,10 +55,11 @@ namespace fleet_adapter
             
             std::thread robot_update_thread;
             std::thread t_map_odom_thread;
+
             std::atomic<bool> robot_update_running;
             std::atomic<bool> t_map_odom_running;
             
-            std::mutex robot_state_client_mute;
+            std::mutex state_client_mute;
 
             std::string name;
             std::string charger;
@@ -62,15 +72,21 @@ namespace fleet_adapter
             EasyRobotUpdateHandlePtr robot_handle_;
             double battery_soc;
 
-            bosdyn::common::Status spotSetup(const std::string& host_ip,
+            bosdyn::common::Status spotSetup(
+                const std::string& host_ip,
                 const std::string& username,
                 const std::string& password);
+            
+            bosdyn::common::Status loadNavigationGraph();
 
+            bosdyn::common::Status clearEStopLevel();
+            
             bosdyn::common::Status acquireBodyLease();
 
             bosdyn::common::Status returnBodyLease();
 
-
+            bosdyn::common::Status powerOn();
+            
             /** @brief This function constantly updates RMF about the robot SE2 pose 
             * getRmfRobotStates(). All the information is gathered directly via 
             * spot-cpp-sdk. 

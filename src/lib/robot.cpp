@@ -1,8 +1,6 @@
-#include <bosdyn/api/lease.pb.h>
-#include <bosdyn/client/lease/lease_client.h>
-#include <bosdyn/client/robot_command/robot_command_client.h>
-#include <bosdyn/common/status.h>
 #include <fleet_adapter/robot.hpp>
+#include <iostream>
+#include <chrono>
 
 using bosdyn::client::CreateStandardSDK;
 using bosdyn::client::RobotStateResultType;
@@ -28,12 +26,15 @@ bool Robot::initialize(const RobotInitParameters& param,
     node_ = n_;
 
     auto status = spotSetup(param.host_ip, param.username, param.password);
-
     if (!status)
         return false;
 
     startRobotUpdate();
 
+    status = powerOn();
+    if (!status)
+        return false;
+    
     return true;
 }
 
@@ -52,53 +53,101 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
     if (!status)
         return status.Chain("Failed to authenticate with the robot.");
 
-    auto robot_state_client_resp = robot_->EnsureServiceClient<bosdyn::client::RobotStateClient>();
-    if (!robot_state_client_resp.status)
-        return robot_state_client_resp.status.Chain( "Could not create the robot state client.");
-    robot_state_client_ = robot_state_client_resp.response;
+    std::cout << "Authentication successful." << std::endl;
 
-    auto robot_cmd_client_resp = robot_->EnsureServiceClient<bosdyn::client::RobotCommandClient>(
+    auto state_client_resp = robot_->EnsureServiceClient<bosdyn::client::RobotStateClient>();
+    if (!state_client_resp.status)
+        return state_client_resp.status.Chain( "Could not create the robot state client.");
+    state_client_ = state_client_resp.response;
+
+    std::cout << "Robot state client created." << std::endl;
+
+    auto cmd_client_result = robot_->EnsureServiceClient<bosdyn::client::RobotCommandClient>(
         bosdyn::client::RobotCommandClient::GetDefaultServiceName());
-    if (!robot_cmd_client_resp.status)
-        return robot_cmd_client_resp.status.Chain( "Could not create the robot command client.");
-    robot_cmd_client_ = robot_cmd_client_resp.response;
+    if (!cmd_client_result.status)
+        return cmd_client_result.status.Chain( "Could not create the robot command client.");
+    cmd_client_ = cmd_client_result.response;
+
+    std::cout << "Robot command client created." << std::endl;
         
-    auto timesync_endpoint_resp = robot_->StartTimeSyncAndGetEndpoint();
-    if (!timesync_endpoint_resp.status)
-        return timesync_endpoint_resp.status.Chain( "Could not get the robot's timesync endpoint.");
-    robot_cmd_client_->AddTimeSyncEndpoint(timesync_endpoint_resp.response);
+    auto timesync_endpoint_result = robot_->StartTimeSyncAndGetEndpoint();
+    if (!timesync_endpoint_result.status)
+        return timesync_endpoint_result.status.Chain( "Could not get the robot's timesync endpoint.");
+    cmd_client_->AddTimeSyncEndpoint(timesync_endpoint_result.response);
+    
+    std::cout << "Timesync endpoint created." << std::endl;
 
-    auto robot_lease_client_resp = robot_->EnsureServiceClient<bosdyn::client::LeaseClient>(bosdyn::client::kBodyResource);
-    if (!robot_lease_client_resp)
-        return robot_lease_client_resp.status.Chain("Could not create the lease client.");
-    robot_lease_client_ = robot_lease_client_resp.response;
+    auto lease_client_result = robot_->EnsureServiceClient<bosdyn::client::LeaseClient>(bosdyn::client::kBodyResource);
+    if (!lease_client_result)
+        return lease_client_result.status.Chain("Could not create the lease client.");
+    lease_client_ = lease_client_result.response;
 
-    std::cout << "Interface with robot on host_ip " << host_ip
-        << " created and authenticated." << std::endl;
+    std::cout << "Robot lease client created." << std::endl;
 
-    return bosdyn::common::Status(::bosdyn::client::SDKErrorCode::Success);
+    auto estop_client_result = robot_->EnsureServiceClient<bosdyn::client::EstopClient>(
+        bosdyn::client::EstopClient::GetDefaultServiceName());
+    if (!estop_client_result)
+        return estop_client_result.status.Chain("Could not create the E-Stop client.");
+    estop_client_ = estop_client_result.response;
+    
+    std::cout << "Robot E-Stop client created." << std::endl;
+    
+    std::cout << "Interface with Spot on host_ip " << host_ip
+        << " successfully initialized." << std::endl;
+
+    return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
+}
+
+bosdyn::common::Status Robot::loadNavigationGraph()
+{
+    return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
+}
+
+bosdyn::common::Status Robot::clearEStopLevel()
+{
+    if (!estop_client_)
+        return bosdyn::common::Status(bosdyn::client::SDKErrorCode::GenericSDKError);
+
+    estop_endpoint_ = std::make_unique<bosdyn::client::EstopEndpoint>(estop_client_,
+        name + "_estop", std::chrono::seconds(9));
+
+    auto simple_setup_result = estop_endpoint_->ForceSimpleSetup();
+    
+    if (!simple_setup_result)
+        return simple_setup_result.Chain("Could not force EStop endpoint simple setup.");
+
+    estop_keep_alive_ = std::make_unique<bosdyn::client::EstopKeepAlive>(estop_endpoint_.get());
+
+    std::cout << "EStop level cleared." << std::endl;
+
+    return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
 }
 
 bosdyn::common::Status Robot::acquireBodyLease()
 {
-    if (!robot_lease_client_)
-        return bosdyn::common::Status(::bosdyn::client::SDKErrorCode::GenericSDKError);
+    if (!lease_client_)
+        return bosdyn::common::Status(bosdyn::client::SDKErrorCode::GenericSDKError);
     
-    auto lease_result = robot_lease_client_->AcquireLease(bosdyn::client::kBodyResource);
+    auto lease_result = lease_client_->AcquireLease(bosdyn::client::kBodyResource);
     if (!lease_result)
         return lease_result.status.Chain("Could not acquire body lease.");
 
-    lease_keep_alive_ = std::make_unique<::bosdyn::client::LeaseKeepAlive>(robot_lease_client_);
-    std::cout << "------Acquired Body Lease" << std::endl;
+    lease_keep_alive_ = std::make_unique<bosdyn::client::LeaseKeepAlive>(lease_client_);
 
-    return bosdyn::common::Status(::bosdyn::client::SDKErrorCode::Success);
+    std::cout << "Body lease acquired." << std::endl;
+
+    return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
 }
 
 bosdyn::common::Status Robot::returnBodyLease()
 {
+    if (!lease_keep_alive_)
+        return bosdyn::common::Status(bosdyn::client::SDKErrorCode::GenericSDKError);
+    
     lease_keep_alive_->StopKeepAliveThread();
 
     auto lease_wallet = robot_->GetWallet();
+
     auto body_lease_result = lease_wallet->GetOwnedLeaseProto(bosdyn::client::kBodyResource);
     if (!body_lease_result)
         return body_lease_result.status.Chain("Could not get owned body lease proto.");
@@ -106,13 +155,31 @@ bosdyn::common::Status Robot::returnBodyLease()
 
     bosdyn::api::ReturnLeaseRequest return_lease_request;
     *return_lease_request.mutable_lease() = body_lease;
-    auto return_lease_result = robot_lease_client_->ReturnLease(return_lease_request);
-    
+    auto return_lease_result = lease_client_->ReturnLease(return_lease_request);
+
     if (!return_lease_result)
         return return_lease_result.status.Chain("Failed to return body lease.");
-    std::cout << "------Returned Body Lease" << std::endl;
+    
+    std::cout << "Body lease returned." << std::endl;
 
-    return ::bosdyn::common::Status(::bosdyn::client::SDKErrorCode::Success);
+    return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
+}
+
+bosdyn::common::Status Robot::powerOn()
+{
+    auto clear_estop_status = clearEStopLevel(); 
+    if (!clear_estop_status)
+        return clear_estop_status.Chain("Could not clear EStop level.");
+
+    auto acquire_lease_status = acquireBodyLease();
+    if (!acquire_lease_status)
+        return acquire_lease_status.Chain("Could not acquire body lease.");
+
+    auto power_on_status = robot_->PowerOnMotors(std::chrono::seconds(20));
+     if (!power_on_status)
+        return power_on_status.Chain("Power on failed.");
+
+    return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
 }
 
 bool Robot::setOdom2RmfTransform()
@@ -166,10 +233,10 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
 {
     RobotStateResultType state;    
     {
-        std::lock_guard<std::mutex> lock(robot_state_client_mute);
-        if (!robot_state_client_)
+        std::lock_guard<std::mutex> lock(state_client_mute);
+        if (!state_client_)
             return nullptr;
-        state = robot_state_client_->GetRobotState();
+        state = state_client_->GetRobotState();
     }
 
     if (!state.response.robot_state().has_kinematic_state() || !state.response.robot_state().has_power_state())
@@ -199,10 +266,10 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
 
 void Robot::startRobotUpdate()
 {
-    if (robot_update_running || !robot_state_client_)
+    if (robot_update_running || !state_client_)
     {
         std::cerr << "Failed to start robot update thread. Or the thread "
-            "is already running or robot_state_client_ is nullptr." << std::endl;
+            "is already running or state_client_ is nullptr." << std::endl;
         return;
     }
     
