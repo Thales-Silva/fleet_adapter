@@ -26,6 +26,8 @@ int main(int argc, char* argv[])
     fleet_adapter::Robot robot;
     robot.initialize(param, nullptr);
 
+    // robot.navigate(Destination &desired_pose, CommandExecution &cmd_exec)
+
     std::unique_lock<std::mutex> lock(m);
     cv.wait(lock, [] { return shutdown_requested; });
 
