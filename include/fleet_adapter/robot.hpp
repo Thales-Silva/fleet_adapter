@@ -17,6 +17,7 @@
 #include <bosdyn/client/sdk/client_sdk.h>
 #include <bosdyn/client/robot_state/robot_state_client.h>
 #include <bosdyn/client/robot_command/robot_command_client.h>
+#include <bosdyn/client/robot_command/robot_command_builder.h>
 #include <bosdyn/client/lease/lease_client.h>
 #include <bosdyn/client/lease/lease_keepalive.h>
 #include <bosdyn/client/estop/estop_client.h>
@@ -39,16 +40,17 @@ namespace fleet_adapter
         private:
             std::unique_ptr<bosdyn::client::ClientSdk> client_sdk_;
             std::unique_ptr<bosdyn::client::Robot> robot_;
-      
-            std::unique_ptr<bosdyn::client::LeaseKeepAlive> lease_keep_alive_;
-            std::unique_ptr<bosdyn::client::EstopKeepAlive> estop_keep_alive_;
 
+            bosdyn::client::LeaseClient* lease_client_ = nullptr;
+            std::unique_ptr<bosdyn::client::LeaseKeepAlive> lease_keep_alive_;
+            std::unique_ptr<bosdyn::client::Lease> current_lease_;
+
+            bosdyn::client::EstopClient* estop_client_ = nullptr;
+            std::unique_ptr<bosdyn::client::EstopKeepAlive> estop_keep_alive_;
             std::unique_ptr<bosdyn::client::EstopEndpoint> estop_endpoint_;
 
             bosdyn::client::RobotStateClient* state_client_ = nullptr;
             bosdyn::client::RobotCommandClient* cmd_client_ = nullptr;
-            bosdyn::client::LeaseClient* lease_client_ = nullptr;
-            bosdyn::client::EstopClient* estop_client_ = nullptr;
             bosdyn::client::TimeSyncEndpoint* timesync_endpoint_ = nullptr;
 
             rclcpp::Node::SharedPtr node_;

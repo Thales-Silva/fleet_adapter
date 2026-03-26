@@ -1,8 +1,5 @@
 #include <bosdyn/api/basic_command.pb.h>
-#include <bosdyn/api/geometry.pb.h>
 #include <bosdyn/api/robot_command.pb.h>
-#include <bosdyn/client/robot_command/robot_command_builder.h>
-#include <cstddef>
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <chrono>
@@ -138,8 +135,8 @@ bosdyn::common::Status Robot::acquireBodyLease()
     auto lease_result = lease_client_->AcquireLease(bosdyn::client::kBodyResource);
     if (!lease_result)
         return lease_result.status.Chain("Could not acquire body lease.");
-
-    // auto lease = lease_result.response.lease();
+    
+    current_lease_ = std::make_unique<bosdyn::client::Lease>(lease_result.response.lease());
 
     lease_keep_alive_ = std::make_unique<bosdyn::client::LeaseKeepAlive>(lease_client_);
 
@@ -168,6 +165,8 @@ bosdyn::common::Status Robot::returnBodyLease()
 
     if (!return_lease_result)
         return return_lease_result.status.Chain("Failed to return body lease.");
+
+    current_lease_.reset();
     
     std::cout << "Body lease returned." << std::endl;
 
@@ -206,38 +205,65 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
     target_pose.set_angle(desired_pose.yaw());
     target_pose.set_allocated_position(&p);
     
-    auto commmand_result = bosdyn::client::TrajectoryCommand(target_pose,
+    auto cmd = bosdyn::client::TrajectoryCommand(target_pose,
         bosdyn::api::kOdomFrame);
+
+    auto cmd_response = cmd_client_->RobotCommandAsync(cmd, current_lease_.get(), 
+        timesync_endpoint_, std::chrono::system_clock::now() + std::chrono::seconds(10));
     
-    auto cmd_response = cmd_client_->RobotCommandAsync(commmand_result, nullptr, timesync_endpoint_,
-        std::chrono::system_clock::now() + std::chrono::seconds(10));
+    if (!cmd_response.get())
+    {
+        std::cerr << "Error while on robot command call." <<
+            " Could not get a command response." << std::endl;
+        return;
+    }
 
-    // // cmd_response.
-    // bosdyn::api::RobotCommandRequest req;
-    // req.mutable_command()->CopyFrom(commmand_result);
+    activity_id_ = cmd_exec.identifier();
 
-    // auto a = cmd_client_->RobotCommandAsync(req);
-    // a.get().response.robot_command_id();
-
-    bosdyn::api::RobotCommandFeedbackRequest feedback_request;
-    feedback_request.set_robot_command_id(cmd_response.get().response.robot_command_id());
+    auto cmd_id = cmd_response.get().response.robot_command_id();
 
     std::thread t(
-        [&]()->void
+        [cmd_id_cpy = cmd_id, robot_ptr = shared_from_this(), cmd_exec_cpy = cmd_exec]() mutable -> void
         {
+            while (true)
+            {
+                bosdyn::api::RobotCommandFeedbackRequest feedback_request;
+                feedback_request.set_robot_command_id(cmd_id_cpy);
+                
+                auto feedback_result = robot_ptr->cmd_client_->RobotCommandFeedbackAsync(feedback_request).get();
+                
+                if (!feedback_result)
+                {
+                    std::cerr << "Error while on robot command call." <<
+                        " Could not get a feedback response." << std::endl;
+                    cmd_exec_cpy.finished();
+                    return;
+                }
 
+                auto feedback = feedback_result.move();
+                
+                auto status = feedback.feedback().synchronized_feedback().mobility_command_feedback().se2_trajectory_feedback().status();
+
+                if (status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_GOING_TO_GOAL ||
+                         status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_NEAR_GOAL)
+                    std::cout << "Navigation in progress..." << std::endl;
+                else if (status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_AT_GOAL)
+                {
+                    std::cerr << "Navigation successfully accomplished." << std::endl;
+                    cmd_exec_cpy.finished();
+                    return;
+                }
+                else
+                {
+                    std::cerr << "Navigation status unknown or not expected. Navigation failed." << std::endl;
+                    cmd_exec_cpy.finished();
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            }
         }
     );
-    
-    // cmd_client_->RobotCommandAsync(commmand_result, nullptr, timesync_endpoint_,
-    //     std::chrono::system_clock::now() + std::chrono::seconds(10));
-    // commmand_result.mutable_full_body_command();
-    // cmd_client_->RobotCommandAsync(commmand_result.);
-    
-
-    // lease_client_->GetLeaseWallet()->GetLease(const std::string &resource)
-    
-    // cmd_client_->RobotCommandFeedbackAsync(::bosdyn::api::RobotCommandFeedbackRequest &request)
+    t.detach();
 }
 
 void Robot::stop()
@@ -307,7 +333,7 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
     
     const auto& power_state = state.response.robot_state().power_state();
 
-    std::cerr << se2_pose.transpose() << "\n";
+    // std::cerr << se2_pose.transpose() << "\n";
 
     return std::make_unique<RobotState>(map_name, se2_pose,
         power_state.locomotion_charge_percentage().value()/100.0);
