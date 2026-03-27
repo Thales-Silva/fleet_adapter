@@ -95,7 +95,13 @@ namespace fleet_adapter
             bosdyn::common::Status returnBodyLease();
 
             bosdyn::common::Status powerOn();
+
+            int32_t sendCommand(bosdyn::api::RobotCommand &cmd,
+                bosdyn::common::TimePoint end_time =
+                bosdyn::common::TimePoint(::bosdyn::common::Duration(0)));
             
+            void standUp();
+
             /** @brief This function constantly updates RMF about the robot SE2 pose 
             * getRmfRobotStates(). All the information is gathered directly via 
             * spot-cpp-sdk. 

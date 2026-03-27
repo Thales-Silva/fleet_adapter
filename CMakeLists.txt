@@ -83,13 +83,13 @@ install(
 add_executable(${PROJECT_NAME} src/main.cpp)
 target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}_lib)
 set_target_properties(${PROJECT_NAME} PROPERTIES
-    INSTALL_RPATH "/opt/spot-cpp-sdk/lib"
+    INSTALL_RPATH "/opt/spot-cpp-sdk/spot-cpp-sdk/lib"
 )
 
 add_executable(${PROJECT_NAME}_test src/robot_testing.cpp)
 target_link_libraries(${PROJECT_NAME}_test PUBLIC ${PROJECT_NAME}_lib)
 set_target_properties(${PROJECT_NAME}_test PROPERTIES
-    INSTALL_RPATH "/opt/spot-cpp-sdk/lib"
+    INSTALL_RPATH "/opt/spot-cpp-sdk/spot-cpp-sdk/lib"
 )
 
 install(

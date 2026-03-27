@@ -1,4 +1,9 @@
+#include <bosdyn/api/basic_command.pb.h>
+#include <bosdyn/client/lease/lease_client.h>
+#include <bosdyn/client/robot_command/robot_command_builder.h>
 #include <bosdyn/common/status.h>
+#include <bosdyn/math/api_common_frames.h>
+#include <cstdint>
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <chrono>
@@ -38,6 +43,8 @@ bool Robot::initialize(const RobotInitParameters& param,
     status = powerOn();
     if (!status)
         return false;
+
+    standUp();
     
     return true;
 }
@@ -82,13 +89,6 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
     
     std::cout << "Timesync endpoint created." << std::endl;
 
-    auto lease_client_result = robot_->EnsureServiceClient<bosdyn::client::LeaseClient>(bosdyn::client::kBodyResource);
-    if (!lease_client_result)
-        return lease_client_result.status.Chain("Could not create the lease client.");
-    lease_client_ = lease_client_result.move();
-
-    std::cout << "Robot lease client created." << std::endl;
-
     auto estop_client_result = robot_->EnsureServiceClient<bosdyn::client::EstopClient>(
         bosdyn::client::EstopClient::GetDefaultServiceName());
     if (!estop_client_result)
@@ -96,6 +96,13 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
     estop_client_ = estop_client_result.move();
     
     std::cout << "Robot E-Stop client created." << std::endl;
+
+    auto lease_client_result = robot_->EnsureServiceClient<bosdyn::client::LeaseClient>(bosdyn::client::LeaseClient::GetDefaultServiceName());
+    if (!lease_client_result)
+        return lease_client_result.status.Chain("Could not create the lease client.");
+    lease_client_ = lease_client_result.move();
+
+    std::cout << "Robot lease client created." << std::endl;
     
     std::cout << "Interface with Spot on host_ip " << host_ip
         << " successfully initialized." << std::endl;
@@ -130,6 +137,8 @@ bosdyn::common::Status Robot::clearEStopLevel()
 
 bosdyn::common::Status Robot::acquireBodyLease()
 {
+    std::cout << "Body lease requested." << std::endl;
+
     if (!lease_client_)
         return bosdyn::common::Status(bosdyn::client::SDKErrorCode::GenericSDKError);
     
@@ -148,6 +157,8 @@ bosdyn::common::Status Robot::acquireBodyLease()
 
 bosdyn::common::Status Robot::returnBodyLease()
 {
+    std::cout << "Body lease return requested." << std::endl;
+
     if (!lease_keep_alive_)
         return bosdyn::common::Status(bosdyn::client::SDKErrorCode::GenericSDKError);
     
@@ -176,6 +187,8 @@ bosdyn::common::Status Robot::returnBodyLease()
 
 bosdyn::common::Status Robot::powerOn()
 {
+    std::cout << "Robot power on requested..." << std::endl;
+
     auto clear_estop_status = clearEStopLevel(); 
     if (!clear_estop_status)
         return clear_estop_status.Chain("Could not clear E-Stop level.");
@@ -188,7 +201,45 @@ bosdyn::common::Status Robot::powerOn()
      if (!power_on_status)
         return power_on_status.Chain("PowerOn failed.");
 
+    std::cout << "Robot powered on! Be careful..." << std::endl;
+
     return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
+}
+
+int32_t Robot::sendCommand(bosdyn::api::RobotCommand &cmd,
+    bosdyn::common::TimePoint end_time)
+{
+    std::cerr << "1" << std::endl;
+    auto cmd_response = [this, &cmd]() -> auto
+    {
+        std::lock_guard<std::mutex> lock(cmd_client_mute);
+        return cmd_client_->RobotCommandAsync(cmd,
+            nullptr, 
+            timesync_endpoint_,
+            std::chrono::system_clock::now() + std::chrono::seconds(10));
+    }();
+
+    std::cerr << "2" << std::endl;
+    
+    if (!cmd_response.get().status)
+    {
+        std::cerr << "Error while on robot command call." <<
+            cmd_response.get().status.DebugString() << std::endl;
+        return -1;
+    }
+
+    std::cerr << "3" << std::endl;
+
+    return cmd_response.get().response.robot_command_id();
+}
+
+void Robot::standUp()
+{
+    std::cout << "Robot stand requested." << std::endl;
+
+    auto cmd = bosdyn::client::StandCommand();
+
+    sendCommand(cmd);    
 }
 
 bool Robot::setOdom2RmfTransform()
@@ -198,32 +249,22 @@ bool Robot::setOdom2RmfTransform()
 
 int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
 {
-    bosdyn::api::Vec2 p;
-    p.set_x(x);
-    p.set_y(y);
+    // bosdyn::api::Vec2 p;
+    // p.set_x(x);
+    // p.set_y(y);
 
     bosdyn::api::SE2Pose target_pose;
     target_pose.set_angle(yaw);
-    target_pose.set_allocated_position(&p);
+    // target_pose.set_allocated_position(&p);
+
+    bosdyn::api::Vec2* p = target_pose.mutable_position();
+    p->set_x(x);
+    p->set_y(y);
     
     auto cmd = bosdyn::client::TrajectoryCommand(target_pose,
-        bosdyn::api::kOdomFrame);
+        bosdyn::api::kVisionFrame);
 
-    auto cmd_response = [this, &cmd]() -> auto
-    {
-        std::lock_guard<std::mutex> lock(cmd_client_mute);
-        return cmd_client_->RobotCommandAsync(cmd, current_lease_.get(), 
-            timesync_endpoint_, std::chrono::system_clock::now() + std::chrono::seconds(10));
-    }();
-    
-    if (!cmd_response.get().status)
-    {
-        std::cerr << "Error while on robot command call." <<
-            cmd_response.get().status.DebugString() << std::endl;
-        return -1;
-    }
-
-    return cmd_response.get().response.robot_command_id();
+    return sendCommand(cmd);
 }
 
 void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
@@ -287,23 +328,11 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
 
 void Robot::stop()
 {
+    std::cout << "Robot stop requested." << std::endl;
+    
     auto cmd = bosdyn::client::StopCommand();
     
-    auto cmd_response = [this, &cmd]() -> auto
-    {
-        std::lock_guard<std::mutex> lock(cmd_client_mute);
-        return cmd_client_->RobotCommandAsync(cmd, current_lease_.get(), 
-            timesync_endpoint_, std::chrono::system_clock::now() + std::chrono::seconds(10));
-    }();
-
-    if (!cmd_response.get().status)
-    {
-        std::cerr << "Error while commanding the robot to stop. Could not get a command response: "
-            << cmd_response.get().status.DebugString() << std::endl;
-        return;
-    }
-
-    std::cout << "Robot stop requested." << std::endl;
+    sendCommand(cmd);
 }
 
 std::string Robot::getName()
@@ -326,8 +355,8 @@ void Robot::robotUpdateThread()
         {        
             if (robot_handle_)
                 robot_handle_->update(*rmf_state_, activity_id_);
-            else
-                std::cerr << "Trying to use robot_handle_ while its null." << std::endl;
+            // else
+            //     std::cerr << "Trying to use robot_handle_ while its null." << std::endl;
         }
         else
             std::cerr << "Failed to get robot states." << std::endl;
@@ -358,7 +387,7 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
         bosdyn::api::kBodyFrame,
         &t_odom_body))
         return nullptr;
-
+    
     const Eigen::Vector3d se2_pose({
         t_odom_body.position().x(),
         t_odom_body.position().y(),
