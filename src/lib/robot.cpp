@@ -1,6 +1,8 @@
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <chrono>
+#include <mutex>
+#include <shared_mutex>
 #include <thread>
 
 using bosdyn::client::CreateStandardSDK;
@@ -175,7 +177,7 @@ bosdyn::common::Status Robot::powerOn()
 {
     auto clear_estop_status = clearEStopLevel(); 
     if (!clear_estop_status)
-        return clear_estop_status.Chain("Could not clear EStop level.");
+        return clear_estop_status.Chain("Could not clear E-Stop level.");
 
     auto acquire_lease_status = acquireBodyLease();
     if (!acquire_lease_status)
@@ -183,7 +185,7 @@ bosdyn::common::Status Robot::powerOn()
 
     auto power_on_status = robot_->PowerOnMotors(std::chrono::seconds(20));
      if (!power_on_status)
-        return power_on_status.Chain("Power on failed.");
+        return power_on_status.Chain("PowerOn failed.");
 
     return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
 }
@@ -221,20 +223,24 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
     auto cmd_id = cmd_response.get().response.robot_command_id();
 
     std::thread t(
-        [cmd_id_cpy = cmd_id, robot_ptr = shared_from_this(), cmd_exec_cpy = cmd_exec]() mutable -> void
+        [&cmd_id, &cmd_client_ = cmd_client_, &cmd_exec, &cmd_client_mute = cmd_client_mute]() mutable -> void
         {
-            while (cmd_exec_cpy.okay())
+            while (cmd_exec.okay())
             {
                 bosdyn::api::RobotCommandFeedbackRequest feedback_request;
-                feedback_request.set_robot_command_id(cmd_id_cpy);
+                feedback_request.set_robot_command_id(cmd_id);
                 
-                auto feedback_result = robot_ptr->cmd_client_->RobotCommandFeedbackAsync(feedback_request).get();
-                
-                if (!feedback_result)
+                auto feedback_result = [&cmd_client_ = cmd_client_, &feedback_request, &cmd_client_mute = cmd_client_mute]() -> auto
+                {
+                    std::lock_guard<std::mutex> lock(cmd_client_mute);
+                    return cmd_client_->RobotCommandFeedbackAsync(feedback_request).get();
+                }();
+                                
+                if (!feedback_result.status)
                 {
                     std::cerr << "Error while on robot command call." <<
                         " Could not get a feedback response." << std::endl;
-                    cmd_exec_cpy.finished();
+                    cmd_exec.finished();
                     return;
                 }
 
@@ -248,13 +254,13 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
                 else if (status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_AT_GOAL)
                 {
                     std::cerr << "Navigation successfully accomplished." << std::endl;
-                    cmd_exec_cpy.finished();
+                    cmd_exec.finished();
                     return;
                 }
                 else
                 {
                     std::cerr << "Navigation status unknown or not expected. Navigation failed." << std::endl;
-                    cmd_exec_cpy.finished();
+                    cmd_exec.finished();
                     return;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -268,8 +274,12 @@ void Robot::stop()
 {
     auto cmd = bosdyn::client::StopCommand();
     
-    auto cmd_response = cmd_client_->RobotCommandAsync(cmd, current_lease_.get(), 
-        timesync_endpoint_, std::chrono::system_clock::now() + std::chrono::seconds(10));
+    auto cmd_response = [this, &cmd]() -> auto
+    {
+        std::lock_guard<std::mutex> lock(cmd_client_mute);
+        return cmd_client_->RobotCommandAsync(cmd, current_lease_.get(), 
+            timesync_endpoint_, std::chrono::system_clock::now() + std::chrono::seconds(10));
+    }();
 
     if (!cmd_response.get().status)
     {

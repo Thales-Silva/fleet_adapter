@@ -64,6 +64,7 @@ namespace fleet_adapter
             std::atomic<bool> robot_update_running;
             std::atomic<bool> t_map_odom_running;
             
+            std::mutex cmd_client_mute;
             std::mutex state_client_mute;
 
             std::string name;
