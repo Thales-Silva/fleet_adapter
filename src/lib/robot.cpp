@@ -1,3 +1,4 @@
+#include <bosdyn/common/status.h>
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <chrono>
@@ -195,32 +196,46 @@ bool Robot::setOdom2RmfTransform()
     return true;
 }
 
-void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
+int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
 {
     bosdyn::api::Vec2 p;
-    p.set_x(desired_pose.position().x());
-    p.set_y(desired_pose.position().y());
+    p.set_x(x);
+    p.set_y(y);
 
     bosdyn::api::SE2Pose target_pose;
-    target_pose.set_angle(desired_pose.yaw());
+    target_pose.set_angle(yaw);
     target_pose.set_allocated_position(&p);
     
     auto cmd = bosdyn::client::TrajectoryCommand(target_pose,
         bosdyn::api::kOdomFrame);
 
-    auto cmd_response = cmd_client_->RobotCommandAsync(cmd, current_lease_.get(), 
-        timesync_endpoint_, std::chrono::system_clock::now() + std::chrono::seconds(10));
+    auto cmd_response = [this, &cmd]() -> auto
+    {
+        std::lock_guard<std::mutex> lock(cmd_client_mute);
+        return cmd_client_->RobotCommandAsync(cmd, current_lease_.get(), 
+            timesync_endpoint_, std::chrono::system_clock::now() + std::chrono::seconds(10));
+    }();
     
     if (!cmd_response.get().status)
     {
-        std::cerr << "Error while on robot command call. Could not get a command response: "
-            << cmd_response.get().status.DebugString() << std::endl;
-        return;
+        std::cerr << "Error while on robot command call." <<
+            cmd_response.get().status.DebugString() << std::endl;
+        return -1;
     }
 
-    activity_id_ = cmd_exec.identifier();
+    return cmd_response.get().response.robot_command_id();
+}
 
-    auto cmd_id = cmd_response.get().response.robot_command_id();
+void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
+{
+    auto cmd_id = move2SE2Pose(desired_pose.position().x(),
+        desired_pose.position().y(),
+        desired_pose.yaw());
+    
+    if (cmd_id < 0)
+        return;
+
+    activity_id_ = cmd_exec.identifier();
 
     std::thread t(
         [&cmd_id, &cmd_client_ = cmd_client_, &cmd_exec, &cmd_client_mute = cmd_client_mute]() mutable -> void

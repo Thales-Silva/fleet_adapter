@@ -1,8 +1,6 @@
 #ifndef ROBOT_HPP
 #define ROBOT_HPP
 
-#include <bosdyn/client/lease/lease.h>
-#include <bosdyn/client/time_sync/time_sync_helpers.h>
 #include <memory>
 #include <string>
 #include <mutex>
@@ -16,16 +14,21 @@
 #include <bosdyn/client/robot/robot.h>
 #include <bosdyn/client/sdk/client_sdk.h>
 #include <bosdyn/client/robot_state/robot_state_client.h>
+
 #include <bosdyn/client/robot_command/robot_command_client.h>
 #include <bosdyn/client/robot_command/robot_command_builder.h>
+
+#include <bosdyn/client/lease/lease.h>
 #include <bosdyn/client/lease/lease_client.h>
 #include <bosdyn/client/lease/lease_keepalive.h>
+
 #include <bosdyn/client/estop/estop_client.h>
 #include <bosdyn/client/estop/estop_endpoint.h>
 #include <bosdyn/client/estop/estop_keepalive.h>
 
 #include <bosdyn/common/status.h>
 
+#include <bosdyn/client/time_sync/time_sync_helpers.h>
 #include <bosdyn/math/frame_helpers.h>
 #include <bosdyn/math/api_common_frames.h>
 
@@ -130,6 +133,8 @@ namespace fleet_adapter
             * between rmf, map and odom coordinate systems.
             */
             bool setOdom2RmfTransform();
+
+            int32_t move2SE2Pose(const double &x, const double &y, const double &yaw);
             
             /** @brief This function recieves a navigation calls from the RMF, transforms it
             * from the RMF to the map/odom coordinate system, then sends it to the spot-cpp-sdk,
