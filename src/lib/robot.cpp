@@ -1,5 +1,3 @@
-#include <bosdyn/api/basic_command.pb.h>
-#include <bosdyn/api/robot_command.pb.h>
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <chrono>
@@ -211,10 +209,10 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
     auto cmd_response = cmd_client_->RobotCommandAsync(cmd, current_lease_.get(), 
         timesync_endpoint_, std::chrono::system_clock::now() + std::chrono::seconds(10));
     
-    if (!cmd_response.get())
+    if (!cmd_response.get().status)
     {
-        std::cerr << "Error while on robot command call." <<
-            " Could not get a command response." << std::endl;
+        std::cerr << "Error while on robot command call. Could not get a command response: "
+            << cmd_response.get().status.DebugString() << std::endl;
         return;
     }
 
@@ -245,7 +243,7 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
                 auto status = feedback.feedback().synchronized_feedback().mobility_command_feedback().se2_trajectory_feedback().status();
 
                 if (status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_GOING_TO_GOAL ||
-                         status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_NEAR_GOAL)
+                    status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_NEAR_GOAL)
                     std::cout << "Navigation in progress..." << std::endl;
                 else if (status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_AT_GOAL)
                 {
@@ -268,7 +266,17 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
 
 void Robot::stop()
 {
+    auto cmd = bosdyn::client::StopCommand();
+    
+    auto cmd_response = cmd_client_->RobotCommandAsync(cmd, current_lease_.get(), 
+        timesync_endpoint_, std::chrono::system_clock::now() + std::chrono::seconds(10));
 
+    if (!cmd_response.get().status)
+    {
+        std::cerr << "Error while commanding the robot to stop. Could not get a command response: "
+            << cmd_response.get().status.DebugString() << std::endl;
+        return;
+    }
 }
 
 std::string Robot::getName()
@@ -299,7 +307,6 @@ void Robot::robotUpdateThread()
 
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-
     return;
 }
 
