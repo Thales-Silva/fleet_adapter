@@ -223,7 +223,7 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
     std::thread t(
         [cmd_id_cpy = cmd_id, robot_ptr = shared_from_this(), cmd_exec_cpy = cmd_exec]() mutable -> void
         {
-            while (true)
+            while (cmd_exec_cpy.okay())
             {
                 bosdyn::api::RobotCommandFeedbackRequest feedback_request;
                 feedback_request.set_robot_command_id(cmd_id_cpy);
@@ -277,6 +277,8 @@ void Robot::stop()
             << cmd_response.get().status.DebugString() << std::endl;
         return;
     }
+
+    std::cout << "Robot stop requested." << std::endl;
 }
 
 std::string Robot::getName()
