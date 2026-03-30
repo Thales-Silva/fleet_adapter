@@ -81,11 +81,13 @@ namespace fleet_adapter
             EasyRobotUpdateHandlePtr robot_handle_;
             double battery_soc;
 
-            /** @brief Initializes the Boston Dynamics SDK, authenticates the robot, and sets up necessary clients.
+            /** @brief Initializes the Boston Dynamics SDK, authenticates the robot, and sets
+            * up necessary clients.
             * @param[in] host_ip The IP address of the robot.
             * @param[in] username The username for authentication.
             * @param[in] password The password for authentication.
-            * @return A bosdyn::common::Status indicating success or failure of the setup process.
+            * @return A bosdyn::common::Status indicating success or failure of the setup
+            * process.
             */
             bosdyn::common::Status spotSetup(
                 const std::string& host_ip,
@@ -97,12 +99,14 @@ namespace fleet_adapter
             */
             bosdyn::common::Status loadNavigationGraph();
 
-            /** @brief Clears the E-Stop level by forcing a simple setup on the E-Stop endpoint and starting the keep-alive.
+            /** @brief Clears the E-Stop level by forcing a simple setup on the E-Stop endpoint
+            * and starting the keep-alive.
             * @return A bosdyn::common::Status indicating success or failure.
             */
             bosdyn::common::Status clearEStopLevel();
             
-            /** @brief Acquires the body lease required to command the robot and starts the lease keep-alive.
+            /** @brief Acquires the body lease required to command the robot and starts the lease
+            * keep-alive.
             * @return A bosdyn::common::Status indicating success or failure.
             */
             bosdyn::common::Status acquireBodyLease();
@@ -112,19 +116,22 @@ namespace fleet_adapter
             */
             bosdyn::common::Status returnBodyLease();
 
-            /** @brief Powers on the robot motors. This automatically clears the E-Stop level and acquires the body lease.
-            * @return A bosdyn::common::Status indicating the success or failure of the power-on sequence.
+            /** @brief Powers on the robot motors. This automatically clears the E-Stop level and
+            * acquires the body lease.
+            * @return A bosdyn::common::Status indicating the success or failure of the power-on
+            * sequence.
             */
             bosdyn::common::Status powerOn();
 
-            /** @brief Sends a robot command asynchronously and retrieves the command identifier via reference.
+            /** @brief Sends a robot command asynchronously and retrieves the command identifier via
+            * reference.
             * @param[in] cmd The robot command to be sent.
-            * @param[out] command_id Reference variable to store the generated command ID.
+            * @param[out] cmd_id Reference variable to store the generated command ID.
             * @param[in] end_time The maximum time allowed for the command (defaults to 0).
             * @return A bosdyn::common::Status indicating if the command was successfully sent.
             */
             bosdyn::common::Status sendCommand(bosdyn::api::RobotCommand &cmd,
-                int32_t& command_id,
+                int32_t& cmd_id,
                 bosdyn::common::TimePoint end_time =
                 bosdyn::common::TimePoint(::bosdyn::common::Duration(0)));
             
@@ -147,22 +154,13 @@ namespace fleet_adapter
             */
             void robotUpdateThread();
 
-            /** @brief This function calls the spot-cpp-sdk to gather the information
-            * to update RMF about the robot states, i.e, the SE2 pose, battery level
-            * and activity identification.
-            * @returns Returns an allocated constant unique pointer of the current
-            * robot state.
-            * @details This methos is thread safe, and can be safelly called from several
-            * places on the code.
-            */
-            const std::unique_ptr<RobotState> getRmfRobotStates();
-
         public:
             /** @brief Default constructor for the Robot class.
             */
             Robot();
 
-            /** @brief Destructor for the Robot class. Safely joins the robot update thread if it is running.
+            /** @brief Destructor for the Robot class. Safely joins the robot update thread if
+            * it is running.
             */
             ~Robot();
             
@@ -184,7 +182,18 @@ namespace fleet_adapter
             */
             bool setOdom2RmfTransform();
 
-            /** @brief Sends a trajectory command for the robot to move to a specific SE2 pose in the vision frame.
+            /** @brief This function calls the spot-cpp-sdk to gather the information
+            * to update RMF about the robot states, i.e, the SE2 pose, battery level
+            * and activity identification.
+            * @returns Returns an allocated constant unique pointer of the current
+            * robot state.
+            * @details This methos is thread safe, and can be safelly called from several
+            * places on the code.
+            */
+            const std::unique_ptr<RobotState> getRmfRobotStates();
+
+            /** @brief Sends a trajectory command for the robot to move to a specific SE2 pose
+            * in the vision frame.
             * @param[in] x Target X coordinate.
             * @param[in] y Target Y coordinate.
             * @param[in] yaw Target yaw angle.

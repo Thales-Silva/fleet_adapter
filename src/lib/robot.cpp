@@ -198,7 +198,7 @@ bosdyn::common::Status Robot::powerOn()
     return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
 }
 
-bosdyn::common::Status Robot::sendCommand(bosdyn::api::RobotCommand &cmd, int32_t &command_id,
+bosdyn::common::Status Robot::sendCommand(bosdyn::api::RobotCommand &cmd, int32_t &cmd_id,
     bosdyn::common::TimePoint end_time)
 {
     auto cmd_response = [this, &cmd]() -> auto
@@ -213,7 +213,7 @@ bosdyn::common::Status Robot::sendCommand(bosdyn::api::RobotCommand &cmd, int32_
     if (!cmd_response.get().status)
         return cmd_response.get().status.Chain("Error on robot command call.");
 
-    command_id = cmd_response.get().response.robot_command_id();
+    cmd_id = cmd_response.get().response.robot_command_id();
 
     return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
 }
@@ -279,7 +279,8 @@ int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
 
 void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
 {
-    auto cmd_id = move2SE2Pose(desired_pose.position().x(),
+    auto cmd_id = move2SE2Pose(
+        desired_pose.position().x(),
         desired_pose.position().y(),
         desired_pose.yaw());
     
@@ -304,7 +305,7 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
                                 
                 if (!feedback_result.status)
                 {
-                    std::cerr << "Error while on robot command call." <<
+                    std::cerr << "Error on robot feedback call." <<
                         " Could not get a feedback response." << std::endl;
                     cmd_exec.finished();
                     return;
@@ -408,7 +409,9 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
 
     // std::cerr << se2_pose.transpose() << "\n";
 
-    return std::make_unique<RobotState>(map_name, se2_pose,
+    return std::make_unique<RobotState>(
+        map_name,
+        se2_pose,
         power_state.locomotion_charge_percentage().value()/100.0);
 }
 

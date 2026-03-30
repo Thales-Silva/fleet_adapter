@@ -1,3 +1,4 @@
+#include "fleet_adapter/definitions.hpp"
 #include <fleet_adapter/fleet_adapter.hpp>
 
 using namespace fleet_adapter;
@@ -98,108 +99,106 @@ void FleetAdapter::initialize()
 
 void FleetAdapter::addRobots()
 {
-    auto add_robot = [data = data_](const std::string &ns,
-        const std::string &name,
-        const std::string charger_name,
-        const std::string &map_name,
+    auto add_robot = [data = data_](const RobotInitParameters param,
         rclcpp::Node::SharedPtr n_,
         std::vector<std::vector<double>> rmf_points,
         std::vector<std::vector<double>> odom_points) -> void
     {
-        auto insertion = data->robots.insert({name, nullptr});
+        auto insertion = data->robots.insert({param.robot_name, nullptr});
         if (!insertion.second)
         {
-            RCLCPP_WARN(data->node_->get_logger(), "Attempted to add robot with name [%s] more than once. Ignoring...", name.c_str());
+            RCLCPP_WARN(data->node_->get_logger(), "Attempted to add robot with name [%s] more than once. Ignoring...", param.robot_name.c_str());
             return;
         }
 
-        RCLCPP_INFO(data->node_->get_logger(), "Adding robot [%s] to the fleet.", name.c_str());
+        RCLCPP_INFO(data->node_->get_logger(), "Adding robot [%s] to the fleet.", param.robot_name.c_str());
 
         auto robot = std::make_shared<Robot>();
 
-        // if (robot->initialize(ns, name, charger_name, map_name, n_))
-        // {
-        //     insertion.first->second = std::move(robot);
+        if (robot->initialize(param, n_))
+        {
+            insertion.first->second = std::move(robot);
 
-        //     RobotCallbacks robot_cbs(
-        //         [r = insertion.first->second, n = n_](Destination dest, CommandExecution cmd_execution) -> void
-        //         {
-        //             r->navigate(dest, cmd_execution);
-        //         },
-        //         [r = insertion.first->second, n = n_](RobotUpdateHandle::ConstActivityIdentifierPtr id_) -> void
-        //         {
-        //             r->stop();
-        //         },
-        //         [r = insertion.first->second, n = n_](const std::string& category, const nlohmann::json& description,
-        //             RobotUpdateHandle::ActionExecution execution) -> void
-        //         {
-        //             RCLCPP_INFO(n->get_logger(), "Received action request [%s] for robot [%s]", 
-        //                     category.c_str(), r->getName().c_str());
-                    
-        //             // if (category == "lookup_target")
-        //             //     r->lookupTarget(execution);
-        //             // else
-        //             //     execution.error("Unknown action category");
-        //         }
-        //     );
+            RobotCallbacks robot_cbs(
+                [r = insertion.first->second, n = n_](Destination dest, CommandExecution cmd_execution) -> void
+                {
+                    r->navigate(dest, cmd_execution);
+                },
+                [r = insertion.first->second, n = n_](RobotUpdateHandle::ConstActivityIdentifierPtr id_) -> void
+                {
+                    r->stop();
+                },
+                [r = insertion.first->second, n = n_](
+                    const std::string& category,
+                    const nlohmann::json& description,
+                    RobotUpdateHandle::ActionExecution execution) -> void
+                {
+                    RCLCPP_INFO(n->get_logger(), "Received action request [%s] for robot [%s]", 
+                    category.c_str(), r->getName().c_str());
+                }
+            );
             
-        //     robot_cbs.with_localization(
-        //         {}
-        //     );
+            robot_cbs.with_localization(
+                {}
+            );
 
-        //     if (!insertion.first->second->setOdom2RmfTransform())
-        //     {
-        //         RCLCPP_WARN(data->node_->get_logger(), "Could not stablish a transform from odom to map for robot [%s]. "
-        //         "Could not add robot to the fleet.", name.c_str());
-        //         return;
-        //     }
+            if (!insertion.first->second->setOdom2RmfTransform())
+            {
+                RCLCPP_WARN(data->node_->get_logger(), "Could not stablish a transform from odom to map for robot [%s]. "
+                    "Could not add robot to the fleet.", param.robot_name.c_str());
+                return;
+            }
             
-        //     // if (!insertion.first->second->startOdometrySubscriber())
-        //     // {
-        //     //     RCLCPP_WARN(data->node_->get_logger(), "Robot [%s] odom topic is mute. Could not add robot to the fleet.", name.c_str());
-        //     //     return;
-        //     // }
+            const auto state = insertion.first->second->getRmfRobotStates();
 
-        //     RCLCPP_INFO(data->node_->get_logger(), "Adding robot [%s] to the map [%s] with intial pose x: %f, y: %f, phi: %f.",
-        //         name.c_str(),
-        //         insertion.first->second->getState().map().c_str(),
-        //         insertion.first->second->getState().position().x(),
-        //         insertion.first->second->getState().position().y(),
-        //         insertion.first->second->getState().position().z());
-
-        //     RobotConfiguration robot_config(std::vector<std::string>(1, charger_name),
-        //         false,
-        //         0.3,
-        //         0.3);
+            RCLCPP_INFO(data->node_->get_logger(), "Adding robot [%s] to the map [%s] with intial pose x: %f, y: %f, phi: %f.",
+                param.robot_name.c_str(),
+                state->map().c_str(),
+                state->position().x(),
+                state->position().y(),
+                state->position().z());
+                
+            RobotConfiguration robot_config(
+                std::vector<std::string>(1, param.charger_name),
+                false,
+                0.3,
+                0.3);
             
-        //     insertion.first->second->getRobotHandlePtr() = data->fleet_handle_->add_robot(insertion.first->first,
-        //         insertion.first->second->getState(),
-        //         robot_config,
-        //         robot_cbs);
+            insertion.first->second->getRobotHandlePtr() = data->fleet_handle_->add_robot(insertion.first->first,
+                *state,
+                robot_config,
+                robot_cbs);
             
-        //     if (!insertion.first->second->getRobotHandlePtr())
-        //     {
-        //         RCLCPP_ERROR(data->node_->get_logger(), "Method add_robot() returned a nullptr."
-        //         " Robot [%s] could not be added to the fleet.", name.c_str());
-        //         return;
-        //     }
+            if (!insertion.first->second->getRobotHandlePtr())
+            {
+                RCLCPP_ERROR(data->node_->get_logger(), "Method add_robot() returned a nullptr."
+                    " Robot [%s] could not be added to the fleet.", param.robot_name.c_str());
+                return;
+            }
 
-        //     insertion.first->second->startRobotUpdate();
-        // }
-        // else
-        //     RCLCPP_ERROR(data->node_->get_logger(), "Failed to initialize."
-        //     " Robot [%s] could not be added to the fleet.", name.c_str());
-    }; 
+            insertion.first->second->startRobotUpdate();
+        }
+        else
+            RCLCPP_ERROR(data->node_->get_logger(), "Failed to initialize."
+            " Robot [%s] could not be added to the fleet.", param.robot_name.c_str());
+    };
+
+    RobotInitParameters param;
 
     for (size_t i = 0; i != name.size(); i++)
-        data_->threads.push_back(std::thread(add_robot,
-            ns[i],
-            name[i],
-            charger_name[i],
-            initial_map_name[i],
+    {
+        param.robot_ns = ns[i];
+        param.robot_name = name[i];
+        param.charger_name = charger_name[i];
+        param.initial_map_name = initial_map_name[i];
+
+        data_->threads.push_back(std::thread(
+            add_robot,
+            param,
             data_->node_,
             rmf_pts,
             odom_pts));
+    }
 }
 
 void FleetAdapter::run()
