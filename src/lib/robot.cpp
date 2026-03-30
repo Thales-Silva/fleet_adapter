@@ -1,14 +1,6 @@
-#include <bosdyn/api/basic_command.pb.h>
-#include <bosdyn/client/lease/lease_client.h>
-#include <bosdyn/client/robot_command/robot_command_builder.h>
-#include <bosdyn/common/status.h>
-#include <bosdyn/math/api_common_frames.h>
-#include <cstdint>
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <chrono>
-#include <mutex>
-#include <shared_mutex>
 #include <thread>
 
 using bosdyn::client::CreateStandardSDK;

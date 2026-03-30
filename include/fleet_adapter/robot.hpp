@@ -81,30 +81,64 @@ namespace fleet_adapter
             EasyRobotUpdateHandlePtr robot_handle_;
             double battery_soc;
 
+            /** @brief Initializes the Boston Dynamics SDK, authenticates the robot, and sets up necessary clients.
+            * @param[in] host_ip The IP address of the robot.
+            * @param[in] username The username for authentication.
+            * @param[in] password The password for authentication.
+            * @return A bosdyn::common::Status indicating success or failure of the setup process.
+            */
             bosdyn::common::Status spotSetup(
                 const std::string& host_ip,
                 const std::string& username,
                 const std::string& password);
             
+            /** @brief Placeholder function for loading a navigation graph.
+            * @return A bosdyn::common::Status indicating success.
+            */
             bosdyn::common::Status loadNavigationGraph();
 
+            /** @brief Clears the E-Stop level by forcing a simple setup on the E-Stop endpoint and starting the keep-alive.
+            * @return A bosdyn::common::Status indicating success or failure.
+            */
             bosdyn::common::Status clearEStopLevel();
             
+            /** @brief Acquires the body lease required to command the robot and starts the lease keep-alive.
+            * @return A bosdyn::common::Status indicating success or failure.
+            */
             bosdyn::common::Status acquireBodyLease();
 
+            /** @brief Stops the lease keep-alive and returns the body lease to the robot's wallet.
+            * @return A bosdyn::common::Status indicating success or failure.
+            */
             bosdyn::common::Status returnBodyLease();
 
+            /** @brief Powers on the robot motors. This automatically clears the E-Stop level and acquires the body lease.
+            * @return A bosdyn::common::Status indicating the success or failure of the power-on sequence.
+            */
             bosdyn::common::Status powerOn();
 
+            /** @brief Sends a robot command asynchronously and retrieves the command identifier via reference.
+            * @param[in] cmd The robot command to be sent.
+            * @param[out] command_id Reference variable to store the generated command ID.
+            * @param[in] end_time The maximum time allowed for the command (defaults to 0).
+            * @return A bosdyn::common::Status indicating if the command was successfully sent.
+            */
             bosdyn::common::Status sendCommand(bosdyn::api::RobotCommand &cmd,
                 int32_t& command_id,
                 bosdyn::common::TimePoint end_time =
                 bosdyn::common::TimePoint(::bosdyn::common::Duration(0)));
             
+            /** @brief Sends a robot command asynchronously and returns the command identifier directly.
+            * @param[in] cmd The robot command to be sent.
+            * @param[in] end_time The maximum time allowed for the command (defaults to 0).
+            * @return The command ID if successful, or -1 if an error occurred.
+            */
             int32_t sendCommand(bosdyn::api::RobotCommand &cmd,
                 bosdyn::common::TimePoint end_time =
                 bosdyn::common::TimePoint(::bosdyn::common::Duration(0)));
             
+            /** @brief Commands the robot to stand up.
+            */
             void standUp();
 
             /** @brief This function constantly updates RMF about the robot SE2 pose 
@@ -124,7 +158,12 @@ namespace fleet_adapter
             const std::unique_ptr<RobotState> getRmfRobotStates();
 
         public:
+            /** @brief Default constructor for the Robot class.
+            */
             Robot();
+
+            /** @brief Destructor for the Robot class. Safely joins the robot update thread if it is running.
+            */
             ~Robot();
             
             /** @brief This function initializes the interface with the Spot robot, i.e.,
@@ -145,6 +184,12 @@ namespace fleet_adapter
             */
             bool setOdom2RmfTransform();
 
+            /** @brief Sends a trajectory command for the robot to move to a specific SE2 pose in the vision frame.
+            * @param[in] x Target X coordinate.
+            * @param[in] y Target Y coordinate.
+            * @param[in] yaw Target yaw angle.
+            * @return The command ID of the sent trajectory command, or -1 if the command failed.
+            */
             int32_t move2SE2Pose(const double &x, const double &y, const double &yaw);
             
             /** @brief This function recieves a navigation calls from the RMF, transforms it
@@ -162,9 +207,14 @@ namespace fleet_adapter
             */
             void stop();
             
-
+            /** @brief Retrieves the assigned name of the robot.
+            * @return The robot's name as a string.
+            */
             std::string getName();
 
+            /** @brief Retrieves the handle used to update the robot's state in RMF.
+            * @return A reference to the EasyRobotUpdateHandlePtr object.
+            */
             EasyRobotUpdateHandlePtr& getRobotHandlePtr();
 
             /** @brief This function starts the robotUpdateThread() 
