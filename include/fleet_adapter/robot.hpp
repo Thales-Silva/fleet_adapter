@@ -96,6 +96,11 @@ namespace fleet_adapter
 
             bosdyn::common::Status powerOn();
 
+            bosdyn::common::Status sendCommand(bosdyn::api::RobotCommand &cmd,
+                int32_t& command_id,
+                bosdyn::common::TimePoint end_time =
+                bosdyn::common::TimePoint(::bosdyn::common::Duration(0)));
+            
             int32_t sendCommand(bosdyn::api::RobotCommand &cmd,
                 bosdyn::common::TimePoint end_time =
                 bosdyn::common::TimePoint(::bosdyn::common::Duration(0)));

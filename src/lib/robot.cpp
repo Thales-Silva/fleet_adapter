@@ -206,10 +206,9 @@ bosdyn::common::Status Robot::powerOn()
     return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
 }
 
-int32_t Robot::sendCommand(bosdyn::api::RobotCommand &cmd,
+bosdyn::common::Status Robot::sendCommand(bosdyn::api::RobotCommand &cmd, int32_t &command_id,
     bosdyn::common::TimePoint end_time)
 {
-    std::cerr << "1" << std::endl;
     auto cmd_response = [this, &cmd]() -> auto
     {
         std::lock_guard<std::mutex> lock(cmd_client_mute);
@@ -219,16 +218,31 @@ int32_t Robot::sendCommand(bosdyn::api::RobotCommand &cmd,
             std::chrono::system_clock::now() + std::chrono::seconds(10));
     }();
 
-    std::cerr << "2" << std::endl;
-    
+    if (!cmd_response.get().status)
+        return cmd_response.get().status.Chain("Error on robot command call.");
+
+    command_id = cmd_response.get().response.robot_command_id();
+
+    return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
+}
+
+int32_t Robot::sendCommand(bosdyn::api::RobotCommand &cmd,
+    bosdyn::common::TimePoint end_time)
+{
+    auto cmd_response = [this, &cmd]() -> auto
+    {
+        std::lock_guard<std::mutex> lock(cmd_client_mute);
+        return cmd_client_->RobotCommandAsync(cmd,
+            nullptr, 
+            timesync_endpoint_,
+            std::chrono::system_clock::now() + std::chrono::seconds(10));
+    }();
+
     if (!cmd_response.get().status)
     {
-        std::cerr << "Error while on robot command call." <<
-            cmd_response.get().status.DebugString() << std::endl;
+        std::cerr << cmd_response.get().status.DebugString() << std::endl;
         return -1;
-    }
-
-    std::cerr << "3" << std::endl;
+    }        
 
     return cmd_response.get().response.robot_command_id();
 }
@@ -249,13 +263,8 @@ bool Robot::setOdom2RmfTransform()
 
 int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
 {
-    // bosdyn::api::Vec2 p;
-    // p.set_x(x);
-    // p.set_y(y);
-
     bosdyn::api::SE2Pose target_pose;
     target_pose.set_angle(yaw);
-    // target_pose.set_allocated_position(&p);
 
     bosdyn::api::Vec2* p = target_pose.mutable_position();
     p->set_x(x);
@@ -263,8 +272,17 @@ int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
     
     auto cmd = bosdyn::client::TrajectoryCommand(target_pose,
         bosdyn::api::kVisionFrame);
+    
+    int32_t cmd_id;
 
-    return sendCommand(cmd);
+    auto send_command_status = sendCommand(cmd, cmd_id);
+    if (!send_command_status)
+    {
+        std::cerr << "Could not move to the desired pose." << std::endl;
+        return -1;
+    }        
+
+    return cmd_id;
 }
 
 void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
