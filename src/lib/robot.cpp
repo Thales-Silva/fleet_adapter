@@ -179,7 +179,7 @@ bosdyn::common::Status Robot::returnBodyLease()
 
 bosdyn::common::Status Robot::powerOn()
 {
-    std::cout << "Robot power on requested..." << std::endl;
+    std::cout << "PowerOn requested..." << std::endl;
 
     auto clear_estop_status = clearEStopLevel(); 
     if (!clear_estop_status)
@@ -211,7 +211,7 @@ bosdyn::common::Status Robot::sendCommand(bosdyn::api::RobotCommand &cmd, int32_
     }();
 
     if (!cmd_response.get().status)
-        return cmd_response.get().status.Chain("Error on robot command call.");
+        return cmd_response.get().status.Chain("Error on command call.");
 
     cmd_id = cmd_response.get().response.robot_command_id();
 
@@ -241,7 +241,7 @@ int32_t Robot::sendCommand(bosdyn::api::RobotCommand &cmd,
 
 void Robot::standUp()
 {
-    std::cout << "Robot stand requested." << std::endl;
+    std::cout << "Stand requested." << std::endl;
 
     auto cmd = bosdyn::client::StandCommand();
 
@@ -262,7 +262,8 @@ int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
     p->set_x(x);
     p->set_y(y);
     
-    auto cmd = bosdyn::client::TrajectoryCommand(target_pose,
+    auto cmd = bosdyn::client::TrajectoryCommand(
+        target_pose,
         bosdyn::api::kVisionFrame);
     
     int32_t cmd_id;
@@ -270,7 +271,7 @@ int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
     auto send_command_status = sendCommand(cmd, cmd_id);
     if (!send_command_status)
     {
-        std::cerr << "Could not move to the desired pose." << std::endl;
+        std::cerr << "Command failed. Could not move to the desired pose." << std::endl;
         return -1;
     }        
 
@@ -305,7 +306,7 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
                                 
                 if (!feedback_result.status)
                 {
-                    std::cerr << "Error on robot feedback call." <<
+                    std::cerr << "Error on feedback call." <<
                         " Could not get a feedback response." << std::endl;
                     cmd_exec.finished();
                     return;
@@ -339,7 +340,7 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
 
 void Robot::stop()
 {
-    std::cout << "Robot stop requested." << std::endl;
+    std::cout << "Stop requested." << std::endl;
     
     auto cmd = bosdyn::client::StopCommand();
     
@@ -357,7 +358,9 @@ EasyRobotUpdateHandlePtr& Robot::getRobotHandlePtr()
 }
 
 void Robot::robotUpdateThread()
-{ 
+{
+    std::cout << "Update thread running." << std::endl;
+
     while (robot_update_running)
     {
         const std::unique_ptr<RobotState> rmf_state_ = getRmfRobotStates();
@@ -370,7 +373,7 @@ void Robot::robotUpdateThread()
             //     std::cerr << "Trying to use robot_handle_ while its null." << std::endl;
         }
         else
-            std::cerr << "Failed to get robot states." << std::endl;
+            std::cerr << "Failed to get states." << std::endl;
 
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
@@ -417,9 +420,11 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
 
 void Robot::startRobotUpdate()
 {
+    std::cout << "Starting update thread." << std::endl;
+
     if (robot_update_running || !state_client_)
     {
-        std::cerr << "Failed to start robot update thread. Or the thread "
+        std::cerr << "Failed to start update thread. Or the thread "
             "is already running or state_client_ is nullptr." << std::endl;
         return;
     }
