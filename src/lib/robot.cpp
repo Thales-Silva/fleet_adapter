@@ -1,6 +1,11 @@
+#include <bosdyn/api/lease.pb.h>
+#include <bosdyn/client/docking/docking_client.h>
+#include <bosdyn/client/robot_command/robot_command_builder.h>
+#include <bosdyn/client/service_client/result.h>
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <chrono>
+#include <string>
 #include <thread>
 
 using bosdyn::client::CreateStandardSDK;
@@ -11,6 +16,7 @@ using namespace fleet_adapter;
 Robot::Robot() :
     odom_rcv(false),
     robot_update_running(false),
+    name("adapter"),
     charger(""),
     map_name(""),
     battery_soc(0.99)
@@ -30,13 +36,13 @@ bool Robot::initialize(const RobotInitParameters& param,
     if (!status)
         return false;
 
-    startRobotUpdate();
-
     status = powerOn();
     if (!status)
         return false;
 
     standUp();
+
+    startRobotUpdate();
     
     return true;
 }
@@ -95,7 +101,14 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
     lease_client_ = lease_client_result.move();
 
     std::cout << "Robot lease client created." << std::endl;
-    
+
+    auto docking_client_result = robot_->EnsureServiceClient<bosdyn::client::DockingClient>(bosdyn::client::DockingClient::GetDefaultServiceName());
+    if (!docking_client_result)
+        return docking_client_result.status.Chain("Could not create the docking client.");
+    docking_client_ = docking_client_result.move();
+
+    std::cout << "Robot docking client created." << std::endl;
+
     std::cout << "Interface with Spot on host_ip " << host_ip
         << " successfully initialized." << std::endl;
 
@@ -109,14 +122,18 @@ bosdyn::common::Status Robot::loadNavigationGraph()
 
 bosdyn::common::Status Robot::clearEStopLevel()
 {
+    std::cout << "Request to clear EStop level." << std::endl;
+
     if (!estop_client_)
         return bosdyn::common::Status(bosdyn::client::SDKErrorCode::GenericSDKError);
 
+    auto now = std::chrono::system_clock::now().time_since_epoch().count();
+    std::string unique_endpoint_name = name + "_estop_" + std::to_string(now);
+
     estop_endpoint_ = std::make_unique<bosdyn::client::EstopEndpoint>(estop_client_,
-        name + "_estop", std::chrono::seconds(9));
+        unique_endpoint_name, std::chrono::seconds(5));
 
     auto simple_setup_result = estop_endpoint_->ForceSimpleSetup();
-    
     if (!simple_setup_result)
         return simple_setup_result.Chain("Could not force EStop endpoint simple setup.");
 
@@ -133,16 +150,38 @@ bosdyn::common::Status Robot::acquireBodyLease()
 
     if (!lease_client_)
         return bosdyn::common::Status(bosdyn::client::SDKErrorCode::GenericSDKError);
-    
-    auto lease_result = lease_client_->AcquireLease(bosdyn::client::kBodyResource);
-    if (!lease_result)
-        return lease_result.status.Chain("Could not acquire body lease.");
-    
-    current_lease_ = std::make_unique<bosdyn::client::Lease>(lease_result.response.lease());
 
+    bosdyn::client::Result<bosdyn::api::TakeLeaseResponse> lease_result;
+    unsigned int count = 0;
+    
+    while (true)
+    {
+        lease_result = lease_client_->TakeLease(bosdyn::client::kBodyResource);
+
+        if (!lease_result)
+        {
+            auto status = lease_result.response.status();
+
+            // if (status == ::bosdyn::api::TakeLeaseResponse::AcquireLeaseResponse_Status_STATUS_RESOURCE_ALREADY_CLAIMED ||
+            //     status == ::bosdyn::api::TakeLeaseResponse::)
+            //     break;
+            
+            std::cerr << lease_result.status.DebugString() << std::endl;
+            
+            if (count > 4)
+                return lease_result.status.Chain("Could not accquire body lease after.");
+            count++;
+            
+            std::cerr << "Could not accquire body lease. Will retry in 500 ms." << std::endl;
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        else
+            break;
+    }
+    
     lease_keep_alive_ = std::make_unique<bosdyn::client::LeaseKeepAlive>(lease_client_);
 
-    std::cout << "Body lease acquired." << std::endl;
+    std::cout << "Body lease accquired." << std::endl;
 
     return bosdyn::common::Status(bosdyn::client::SDKErrorCode::Success);
 }
@@ -169,8 +208,6 @@ bosdyn::common::Status Robot::returnBodyLease()
 
     if (!return_lease_result)
         return return_lease_result.status.Chain("Failed to return body lease.");
-
-    current_lease_.reset();
     
     std::cout << "Body lease returned." << std::endl;
 
@@ -181,15 +218,15 @@ bosdyn::common::Status Robot::powerOn()
 {
     std::cout << "PowerOn requested..." << std::endl;
 
-    auto clear_estop_status = clearEStopLevel(); 
-    if (!clear_estop_status)
-        return clear_estop_status.Chain("Could not clear E-Stop level.");
-
     auto acquire_lease_status = acquireBodyLease();
     if (!acquire_lease_status)
         return acquire_lease_status.Chain("Could not acquire body lease.");
 
-    auto power_on_status = robot_->PowerOnMotors(std::chrono::seconds(20));
+    auto clear_estop_status = clearEStopLevel();
+    if (!clear_estop_status)
+        return clear_estop_status.Chain("Could not clear E-Stop level.");
+
+    auto power_on_status = robot_->PowerOnMotors(std::chrono::seconds(10));
      if (!power_on_status)
         return power_on_status.Chain("PowerOn failed.");
 
@@ -248,6 +285,29 @@ void Robot::standUp()
     sendCommand(cmd);    
 }
 
+int32_t Robot::sitDown()
+{
+    std::cout << "Sit down requested." << std::endl;
+
+    auto docking_req_response = docking_client_->DockingCommandBuilder(521,
+        std::chrono::system_clock::now() + std::chrono::seconds(10),
+        timesync_endpoint_);
+    if (!docking_req_response)
+    {
+        std::cerr << docking_req_response.status.DebugString() << std::endl;
+        return -1;
+    }
+
+    auto docking_req = docking_req_response.move();
+    
+    auto dock_response = [this, &docking_req]()
+    {
+        return docking_client_->DockingCommandAsync(docking_req);
+    }();
+    
+    return dock_response.get().response.docking_command_id();
+}
+
 bool Robot::setOdom2RmfTransform()
 {
     return true;
@@ -278,7 +338,7 @@ int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
     return cmd_id;
 }
 
-void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
+void Robot::navigate(const Destination desired_pose, CommandExecution cmd_exec)
 {
     auto cmd_id = move2SE2Pose(
         desired_pose.position().x(),
@@ -291,7 +351,7 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
     activity_id_ = cmd_exec.identifier();
 
     std::thread t(
-        [&cmd_id, &cmd_client_ = cmd_client_, &cmd_exec, &cmd_client_mute = cmd_client_mute]() mutable -> void
+        [cmd_id, &cmd_client_ = cmd_client_, cmd_exec, &cmd_client_mute = cmd_client_mute]() mutable -> void
         {
             while (cmd_exec.okay())
             {
@@ -301,8 +361,8 @@ void Robot::navigate(Destination &desired_pose, CommandExecution &cmd_exec)
                 auto feedback_result = [&cmd_client_ = cmd_client_, &feedback_request, &cmd_client_mute = cmd_client_mute]() -> auto
                 {
                     std::lock_guard<std::mutex> lock(cmd_client_mute);
-                    return cmd_client_->RobotCommandFeedbackAsync(feedback_request).get();
-                }();
+                    return cmd_client_->RobotCommandFeedbackAsync(feedback_request);
+                }().get();
                                 
                 if (!feedback_result.status)
                 {

@@ -120,11 +120,11 @@ void FleetAdapter::addRobots()
             insertion.first->second = std::move(robot);
 
             RobotCallbacks robot_cbs(
-                [r = insertion.first->second, n = n_](Destination dest, CommandExecution cmd_execution) -> void
+                [r = insertion.first->second](auto dest, auto cmd_execution) -> void
                 {
                     r->navigate(dest, cmd_execution);
                 },
-                [r = insertion.first->second, n = n_](RobotUpdateHandle::ConstActivityIdentifierPtr id_) -> void
+                [r = insertion.first->second](RobotUpdateHandle::ConstActivityIdentifierPtr id_) -> void
                 {
                     r->stop();
                 },
@@ -175,8 +175,6 @@ void FleetAdapter::addRobots()
                     " Robot [%s] could not be added to the fleet.", param.robot_name.c_str());
                 return;
             }
-
-            insertion.first->second->startRobotUpdate();
         }
         else
             RCLCPP_ERROR(data->node_->get_logger(), "Failed to initialize."

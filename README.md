@@ -26,10 +26,8 @@ The execution flow of the program follows these steps:
 ## 3. Important Points
 
 > ⚠️ **Not yet tested**: This implementation has not been fully tested on the physical hardware yet.
-> 
-> ⚠️ **Coordinate frame assumption**: At this point, the adapter assumes an known transformation between the `kVisionFrame` and the RMF coordinate system (an identity for now).
-> 
-> ⚠️ **Odometry frame**: Further comprehension and implementation are needed regarding the `kOdomFrame`.
+>
+> ⚠️ **Coordinate frame assumption**: At this point, the adapter assumes an known transformation between the `kVisionFrame` and the RMF coordinate system (an identity for now). Further comprehension and implementation are needed regarding the `kOdomFrame`.
 >
 > ⚠️ **Robot level implementation**: This implementation is done at robot level: commanding the robot directly, without the assistance of the manufacturer fleet manager, i.e., **Orbit**.
 

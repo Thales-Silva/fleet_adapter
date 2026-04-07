@@ -26,6 +26,9 @@
 #include <bosdyn/client/estop/estop_endpoint.h>
 #include <bosdyn/client/estop/estop_keepalive.h>
 
+#include <bosdyn/client/docking/docking_client.h>
+// #include <bosdyn/client/docking/
+
 #include <bosdyn/common/status.h>
 
 #include <bosdyn/client/time_sync/time_sync_helpers.h>
@@ -46,7 +49,7 @@ namespace fleet_adapter
 
             bosdyn::client::LeaseClient* lease_client_ = nullptr;
             std::unique_ptr<bosdyn::client::LeaseKeepAlive> lease_keep_alive_;
-            std::unique_ptr<bosdyn::client::Lease> current_lease_;
+            std::unique_ptr<bosdyn::api::Lease> current_lease_;
 
             bosdyn::client::EstopClient* estop_client_ = nullptr;
             std::unique_ptr<bosdyn::client::EstopKeepAlive> estop_keep_alive_;
@@ -55,6 +58,8 @@ namespace fleet_adapter
             bosdyn::client::RobotStateClient* state_client_ = nullptr;
             bosdyn::client::RobotCommandClient* cmd_client_ = nullptr;
             bosdyn::client::TimeSyncEndpoint* timesync_endpoint_ = nullptr;
+
+            bosdyn::client::DockingClient* docking_client_ = nullptr;
 
             rclcpp::Node::SharedPtr node_;
 
@@ -148,6 +153,8 @@ namespace fleet_adapter
             */
             void standUp();
 
+            
+
             /** @brief This function constantly updates RMF about the robot SE2 pose 
             * getRmfRobotStates(). All the information is gathered directly via 
             * spot-cpp-sdk. 
@@ -176,6 +183,8 @@ namespace fleet_adapter
             */
             bool initialize(const RobotInitParameters& param,
                 rclcpp::Node::SharedPtr n_ = nullptr);
+
+            int32_t sitDown();
             
             /** @brief This function sets the local variables to transform vectors
             * between rmf, map and odom coordinate systems.
@@ -209,7 +218,7 @@ namespace fleet_adapter
             * @param[in] cmd_exec Is a reference to a command execution object, used to manage the
             * command execution during runtime.
             */
-            void navigate(Destination &desired_pose, CommandExecution &cmd_exec);
+            void navigate(const Destination desired_pose, CommandExecution cmd_exec);
 
             /** @brief This function stops the robot, independent of the current action being
             * carried out.
