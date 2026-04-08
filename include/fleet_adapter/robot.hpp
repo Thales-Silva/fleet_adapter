@@ -184,7 +184,7 @@ namespace fleet_adapter
             bool initialize(const RobotInitParameters& param,
                 rclcpp::Node::SharedPtr n_ = nullptr);
 
-            int32_t sitDown();
+            int32_t dockAndCharge();
             
             /** @brief This function sets the local variables to transform vectors
             * between rmf, map and odom coordinate systems.

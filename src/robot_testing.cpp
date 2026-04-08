@@ -24,11 +24,9 @@ int main(int argc, char* argv[])
     param.password = "spotadmin2017";
 
     fleet_adapter::Robot robot;
-    if ( robot.initialize(param, nullptr) );
-        // robot.sitDown();
-        // robot.move2SE2Pose(1.0, 0.0, 0.0);
-
-    // robot.sitDown();
+    
+    if ( robot.initialize(param, nullptr) )
+        robot.dockAndCharge();
 
     std::unique_lock<std::mutex> lock(m);
     cv.wait(lock, [] { return shutdown_requested; });

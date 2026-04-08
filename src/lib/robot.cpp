@@ -162,17 +162,16 @@ bosdyn::common::Status Robot::acquireBodyLease()
         {
             auto status = lease_result.response.status();
 
-            // if (status == ::bosdyn::api::TakeLeaseResponse::AcquireLeaseResponse_Status_STATUS_RESOURCE_ALREADY_CLAIMED ||
-            //     status == ::bosdyn::api::TakeLeaseResponse::)
-            //     break;
+            if (status == ::bosdyn::api::TakeLeaseResponse_Status::TakeLeaseResponse_Status_STATUS_OK)
+                break;
             
             std::cerr << lease_result.status.DebugString() << std::endl;
             
             if (count > 4)
-                return lease_result.status.Chain("Could not accquire body lease after.");
+                return lease_result.status.Chain("Could not take body lease after.");
             count++;
             
-            std::cerr << "Could not accquire body lease. Will retry in 500 ms." << std::endl;
+            std::cerr << "Could not take body lease. Will retry in 500 ms." << std::endl;
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
         else
@@ -285,7 +284,7 @@ void Robot::standUp()
     sendCommand(cmd);    
 }
 
-int32_t Robot::sitDown()
+int32_t Robot::dockAndCharge()
 {
     std::cout << "Sit down requested." << std::endl;
 
@@ -300,12 +299,18 @@ int32_t Robot::sitDown()
 
     auto docking_req = docking_req_response.move();
     
-    auto dock_response = [this, &docking_req]()
+    auto dock_result = [this, &docking_req]()
     {
         return docking_client_->DockingCommandAsync(docking_req);
     }();
+
+    if (!dock_result.get().status)
+    {
+       std::cerr << dock_result.get().status.DebugString() << std::endl;
+       return -1;
+    }
     
-    return dock_response.get().response.docking_command_id();
+    return dock_result.get().response.docking_command_id();
 }
 
 bool Robot::setOdom2RmfTransform()
