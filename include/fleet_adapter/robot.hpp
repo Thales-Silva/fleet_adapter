@@ -27,17 +27,20 @@
 #include <bosdyn/client/estop/estop_keepalive.h>
 
 #include <bosdyn/client/docking/docking_client.h>
-// #include <bosdyn/client/docking/
+
+#include <bosdyn/client/world_objects/world_object_client.h>
 
 #include <bosdyn/common/status.h>
 
 #include <bosdyn/client/time_sync/time_sync_helpers.h>
 #include <bosdyn/math/frame_helpers.h>
+#include <bosdyn/math/proto_math.h>
 #include <bosdyn/math/api_common_frames.h>
 
 #include <bosdyn/api/geometry.pb.h>
 #include <bosdyn/api/robot_state.pb.h>
 #include <bosdyn/api/estop.pb.h>
+#include <bosdyn/api/world_object.pb.h>
 
 namespace fleet_adapter
 {
@@ -58,8 +61,12 @@ namespace fleet_adapter
             bosdyn::client::RobotStateClient* state_client_ = nullptr;
             bosdyn::client::RobotCommandClient* cmd_client_ = nullptr;
             bosdyn::client::TimeSyncEndpoint* timesync_endpoint_ = nullptr;
-
             bosdyn::client::DockingClient* docking_client_ = nullptr;
+            bosdyn::client::WorldObjectClient* wo_client_ = nullptr;
+
+            bosdyn::api::FrameTreeSnapshot internal_snapshot;
+            bosdyn::api::SE3Pose t_vision_chargeroffset;
+            bosdyn::api::SE3Pose t_chargeroffset_vision;
 
             rclcpp::Node::SharedPtr node_;
 
@@ -78,6 +85,9 @@ namespace fleet_adapter
             std::string name;
             std::string charger;
             std::string map_name;
+
+            std::string dock_fiducial_frame;
+            std::string charger_offset_frame;
 
             std::shared_ptr<const ActivityIdentifier> activity_id_;
             std::shared_ptr<CommandExecution> cmd_exec_;
@@ -148,12 +158,23 @@ namespace fleet_adapter
             int32_t sendCommand(bosdyn::api::RobotCommand &cmd,
                 bosdyn::common::TimePoint end_time =
                 bosdyn::common::TimePoint(::bosdyn::common::Duration(0)));
+
+            /** @brief Sends a robot command asynchronously and returns the command identifier directly.
+            * @param[in] cmd The robot command to be sent.
+            * @param[in] end_time The maximum time allowed for the command (defaults to 0).
+            * @return The command ID if successful, or -1 if an error occurred.
+            */
+            int32_t sendSyncCommand(bosdyn::api::RobotCommand &cmd,
+                bosdyn::common::TimePoint end_time =
+                bosdyn::common::TimePoint(::bosdyn::common::Duration(0)));
             
+            bool standUp(const unsigned int timeout_sec = 15);
+
             /** @brief Commands the robot to stand up.
             */
-            void standUp();
+            void standUpAsync(const unsigned int timeout_sec = 15);
 
-            
+            bool powerOff(const unsigned int timeout_sec = 15);
 
             /** @brief This function constantly updates RMF about the robot SE2 pose 
             * getRmfRobotStates(). All the information is gathered directly via 
@@ -162,6 +183,9 @@ namespace fleet_adapter
             void robotUpdateThread();
 
         public:
+
+            void sitDown();
+    
             /** @brief Default constructor for the Robot class.
             */
             Robot();
@@ -238,6 +262,8 @@ namespace fleet_adapter
             /** @brief This function starts the robotUpdateThread() 
             */
             void startRobotUpdate();
+
+            void quit();
     };
 }
 

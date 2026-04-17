@@ -1,10 +1,19 @@
+#include <bosdyn/api/geometry.pb.h>
 #include <bosdyn/api/lease.pb.h>
+#include <bosdyn/api/world_object.pb.h>
 #include <bosdyn/client/docking/docking_client.h>
 #include <bosdyn/client/robot_command/robot_command_builder.h>
 #include <bosdyn/client/service_client/result.h>
+#include <bosdyn/client/world_objects/world_object_client.h>
+#include <bosdyn/math/api_common_frames.h>
+#include <bosdyn/math/frame_helpers.h>
+#include <bosdyn/math/proto_math.h>
+#include <cstddef>
 #include <fleet_adapter/robot.hpp>
+#include <future>
 #include <iostream>
 #include <chrono>
+#include <ostream>
 #include <string>
 #include <thread>
 
@@ -30,19 +39,35 @@ bool Robot::initialize(const RobotInitParameters& param,
     charger = param.charger_name;
     map_name = param.initial_map_name;
 
+    dock_fiducial_frame = std::string(bosdyn::api::kDockName) + "521";
+    charger_offset_frame = "charger_offset_frame";
+
     node_ = n_;
 
     auto status = spotSetup(param.host_ip, param.username, param.password);
     if (!status)
+    {
+        std::cerr << "Initialization failed."
+            " Setup failed: " << status.DebugString() << std::endl;
         return false;
-
+    }
+    
     status = powerOn();
     if (!status)
+    {
+        std::cerr << "Initialization failed."
+            " PowerOn sequence failed: " << status.DebugString() << std::endl;
         return false;
+    }
 
-    standUp();
-
-    startRobotUpdate();
+    // if (!standUp())
+    // {
+    //     std::cerr << "Initialization failed."
+    //         " Standup failed: " << status.DebugString() << std::endl;
+    //     return false;
+    // }
+        
+    // startRobotUpdate();
     
     return true;
 }
@@ -89,25 +114,30 @@ bosdyn::common::Status Robot::spotSetup(const std::string& host_ip,
 
     auto estop_client_result = robot_->EnsureServiceClient<bosdyn::client::EstopClient>(
         bosdyn::client::EstopClient::GetDefaultServiceName());
-    if (!estop_client_result)
+    if (!estop_client_result.status)
         return estop_client_result.status.Chain("Could not create the E-Stop client.");
     estop_client_ = estop_client_result.move();
     
     std::cout << "Robot E-Stop client created." << std::endl;
 
     auto lease_client_result = robot_->EnsureServiceClient<bosdyn::client::LeaseClient>(bosdyn::client::LeaseClient::GetDefaultServiceName());
-    if (!lease_client_result)
+    if (!lease_client_result.status)
         return lease_client_result.status.Chain("Could not create the lease client.");
     lease_client_ = lease_client_result.move();
 
     std::cout << "Robot lease client created." << std::endl;
 
     auto docking_client_result = robot_->EnsureServiceClient<bosdyn::client::DockingClient>(bosdyn::client::DockingClient::GetDefaultServiceName());
-    if (!docking_client_result)
+    if (!docking_client_result.status)
         return docking_client_result.status.Chain("Could not create the docking client.");
     docking_client_ = docking_client_result.move();
 
     std::cout << "Robot docking client created." << std::endl;
+
+    auto wo_client_result = robot_->EnsureServiceClient<bosdyn::client::WorldObjectClient>(bosdyn::client::WorldObjectClient::GetDefaultServiceName());
+    if (!wo_client_result.status)
+        return wo_client_result.status.Chain("Could not create world object client.");
+    wo_client_ = wo_client_result.move();
 
     std::cout << "Interface with Spot on host_ip " << host_ip
         << " successfully initialized." << std::endl;
@@ -131,11 +161,29 @@ bosdyn::common::Status Robot::clearEStopLevel()
     std::string unique_endpoint_name = name + "_estop_" + std::to_string(now);
 
     estop_endpoint_ = std::make_unique<bosdyn::client::EstopEndpoint>(estop_client_,
-        unique_endpoint_name, std::chrono::seconds(5));
+        unique_endpoint_name, std::chrono::seconds(3));
 
-    auto simple_setup_result = estop_endpoint_->ForceSimpleSetup();
-    if (!simple_setup_result)
-        return simple_setup_result.Chain("Could not force EStop endpoint simple setup.");
+    bosdyn::common::Status simple_setup_status;
+    unsigned int counter = 0;
+    
+    while (true)
+    {
+        simple_setup_status = estop_endpoint_->ForceSimpleSetup();
+        if (!simple_setup_status)
+        {
+            if (counter < 4)
+            {
+                std::cerr << "Could not force EStop endpoint simple setup. Will retry in 1 second." <<
+                    simple_setup_status.DebugString() << std::endl;
+                counter++;
+
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+            else
+                return simple_setup_status.Chain("Could not force EStop endpoint simple setup.");
+        }
+        break;
+    }
 
     estop_keep_alive_ = std::make_unique<bosdyn::client::EstopKeepAlive>(estop_endpoint_.get());
 
@@ -159,6 +207,8 @@ bosdyn::common::Status Robot::acquireBodyLease()
         lease_result = lease_client_->TakeLease(bosdyn::client::kBodyResource);
 
         if (!lease_result)
+            std::cerr << "RPC Error: " << lease_result.status.DebugString() << std::endl;
+        else
         {
             auto status = lease_result.response.status();
 
@@ -166,16 +216,14 @@ bosdyn::common::Status Robot::acquireBodyLease()
                 break;
             
             std::cerr << lease_result.status.DebugString() << std::endl;
-            
-            if (count > 4)
-                return lease_result.status.Chain("Could not take body lease after.");
-            count++;
-            
-            std::cerr << "Could not take body lease. Will retry in 500 ms." << std::endl;
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
-        else
-            break;
+    
+        if (count > 4)
+            return lease_result.status.Chain("Could not take body lease after.");
+        count++;
+        
+        std::cerr << "Could not take body lease. Will retry in 1 s." << std::endl;
+        std::this_thread::sleep_for(std::chrono::seconds(1));
     }
     
     lease_keep_alive_ = std::make_unique<bosdyn::client::LeaseKeepAlive>(lease_client_);
@@ -237,14 +285,18 @@ bosdyn::common::Status Robot::powerOn()
 bosdyn::common::Status Robot::sendCommand(bosdyn::api::RobotCommand &cmd, int32_t &cmd_id,
     bosdyn::common::TimePoint end_time)
 {
-    auto cmd_response = [this, &cmd]() -> auto
+    std::shared_future<bosdyn::client::Result<::bosdyn::api::RobotCommandResponse>> cmd_response;
     {
         std::lock_guard<std::mutex> lock(cmd_client_mute);
-        return cmd_client_->RobotCommandAsync(cmd,
+
+        if (cmd_client_ == nullptr)
+            return bosdyn::common::Status(bosdyn::client::SDKErrorCode::GenericSDKError);
+        
+        cmd_response = cmd_client_->RobotCommandAsync(cmd,
             nullptr, 
             timesync_endpoint_,
             std::chrono::system_clock::now() + std::chrono::seconds(10));
-    }();
+    };
 
     if (!cmd_response.get().status)
         return cmd_response.get().status.Chain("Error on command call.");
@@ -257,14 +309,18 @@ bosdyn::common::Status Robot::sendCommand(bosdyn::api::RobotCommand &cmd, int32_
 int32_t Robot::sendCommand(bosdyn::api::RobotCommand &cmd,
     bosdyn::common::TimePoint end_time)
 {
-    auto cmd_response = [this, &cmd]() -> auto
+    std::shared_future<bosdyn::client::Result<::bosdyn::api::RobotCommandResponse>> cmd_response;
     {
         std::lock_guard<std::mutex> lock(cmd_client_mute);
-        return cmd_client_->RobotCommandAsync(cmd,
+        
+        if (cmd_client_ == nullptr)
+            return -1;
+        
+        cmd_response = cmd_client_->RobotCommandAsync(cmd,
             nullptr, 
             timesync_endpoint_,
             std::chrono::system_clock::now() + std::chrono::seconds(10));
-    }();
+    };
 
     if (!cmd_response.get().status)
     {
@@ -275,21 +331,265 @@ int32_t Robot::sendCommand(bosdyn::api::RobotCommand &cmd,
     return cmd_response.get().response.robot_command_id();
 }
 
-void Robot::standUp()
+int32_t Robot::sendSyncCommand(bosdyn::api::RobotCommand &cmd,
+    bosdyn::common::TimePoint end_time)
+{
+    bosdyn::client::Result<::bosdyn::api::RobotCommandResponse> cmd_response;
+    {
+        std::lock_guard<std::mutex> lock(cmd_client_mute);
+        
+        if (cmd_client_ == nullptr)
+            return -1;
+
+        cmd_response = cmd_client_->RobotCommand(cmd,
+            nullptr, 
+            timesync_endpoint_,
+            std::chrono::system_clock::now() + std::chrono::seconds(10));
+    };
+
+    if (!cmd_response.status)
+    {
+        std::cerr << cmd_response.status.DebugString() << std::endl;
+        return -1;
+    }
+
+    return cmd_response.response.robot_command_id();
+
+}
+
+bool Robot::standUp(const unsigned int timeout_sec)
+{
+    std::cout << "Stand up requested." << std::endl;
+
+    auto cmd = bosdyn::client::StandCommand();
+
+    auto cmd_id = sendCommand(cmd);
+
+    if (cmd_id < 0)
+    {
+        std::cerr << "Standup command failed." << std::endl;
+        return false;
+    }
+
+    std::cout << "Standing up" << std::flush;
+
+    auto start_time = std::chrono::steady_clock::now();
+
+    while (true)
+    {
+        auto now = std::chrono::steady_clock::now();
+        if (std::chrono::duration_cast<std::chrono::seconds>(now - start_time).count() > timeout_sec)
+        {
+            std::cerr << "Stand up command timed out after " << timeout_sec << " seconds." << std::endl;
+            return false;
+        }
+
+        bosdyn::api::RobotCommandFeedbackRequest feedback_request;
+        feedback_request.set_robot_command_id(cmd_id);
+        
+        auto feedback_result = [this, &feedback_request]() -> auto
+        {
+            std::lock_guard<std::mutex> lock(cmd_client_mute);
+
+            if (cmd_client_ == nullptr)
+                throw std::runtime_error("Client destroyed");
+            
+            return cmd_client_->RobotCommandFeedbackAsync(feedback_request);
+        }().get();
+
+        if (!feedback_result.status)
+        {
+            std::cerr << "Error on feedback call: " <<
+                feedback_result.status.DebugString() << std::endl;
+            return false;
+        }
+
+        auto feedback = feedback_result.move();
+        
+        auto status = feedback.feedback().synchronized_feedback().mobility_command_feedback().stand_feedback().status();
+
+        if (status == bosdyn::api::StandCommand::Feedback::STATUS_IN_PROGRESS)
+            std::cout << "." << std::flush;
+        else if (status == bosdyn::api::StandCommand::Feedback::STATUS_IS_STANDING)
+        {
+            std::cout << std::endl;
+            std::cout << "Stand up complete." << std::endl;
+            return true;
+        }
+        else
+        {
+            std::cout << std::endl;
+            std::cerr << "Standing status unknown or not expected. Stand command failed." << std::endl;
+            return false;
+        }
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+}
+
+void Robot::standUpAsync(const unsigned int timeout_sec)
 {
     std::cout << "Stand requested." << std::endl;
 
     auto cmd = bosdyn::client::StandCommand();
 
-    sendCommand(cmd);    
+    auto cmd_id = sendCommand(cmd);
+
+    if (cmd_id < 0)
+    {
+        std::cerr << "Standup command failed." << std::endl;
+        return;
+    }
+
+    std::thread t(
+        [this, cmd_id, timeout_sec]() mutable -> void
+        {
+            std::cout << "Standing up" << std::flush;
+            auto start_time = std::chrono::steady_clock::now();
+            
+            while (true)
+            {
+                auto now = std::chrono::steady_clock::now();
+                if (std::chrono::duration_cast<std::chrono::seconds>(now - start_time).count() > timeout_sec)
+                {
+                    std::cerr << "Stand up command timed out after " << timeout_sec << " seconds." << std::endl;
+                    return;
+                }
+
+                bosdyn::api::RobotCommandFeedbackRequest feedback_request;
+                feedback_request.set_robot_command_id(cmd_id);
+
+                std::shared_future<bosdyn::client::Result<bosdyn::api::RobotCommandFeedbackResponse>> feedback_result;
+                {
+                    std::lock_guard<std::mutex> lock(cmd_client_mute);
+
+                    if (cmd_client_ == nullptr)
+                        throw std::runtime_error("Client destroyed");
+                    
+                    feedback_result = cmd_client_->RobotCommandFeedbackAsync(feedback_request);
+                };
+
+                auto feedback_response = feedback_result.get();
+
+                if (!feedback_response.status)
+                {
+                    std::cerr << "Error on feedback call: " <<
+                        feedback_response.status.DebugString() << std::endl;
+                    return;
+                }
+
+                auto feedback = feedback_response.move();
+                
+                auto status = feedback.feedback().synchronized_feedback().mobility_command_feedback().stand_feedback().status();
+
+                if (status == bosdyn::api::StandCommand::Feedback::STATUS_IN_PROGRESS)
+                    std::cout << "." << std::flush;
+                else if (status == bosdyn::api::StandCommand::Feedback::STATUS_IS_STANDING)
+                {
+                    std::cout << "Stand up complete." << std::endl;
+                    return;
+                }
+                else
+                {
+                    std::cerr << "Standing status unknown or not expected. Stand command failed." << std::endl;
+                    return;
+                }
+                
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            }
+        }
+    );
+
+    t.detach();
+}
+
+void Robot::sitDown()
+{
+    std::cout << "Sit down requested." << std::endl;
+
+    auto sit_cmd = bosdyn::client::SitCommand();
+    
+    sendCommand(sit_cmd);
+}
+
+bool Robot::powerOff(const unsigned int timeout_sec)
+{
+    std::cerr << "PowerOff requested." << std::endl;
+
+    auto cmd = bosdyn::client::SafePowerOffCommand();
+    
+    auto cmd_id = sendCommand(cmd);
+
+    if (cmd_id < 0)
+    {
+        std::cerr << "Could not poweroff robot." << std::endl;
+        return false;
+    }
+
+    std::cout << "Powering off" << std::flush;
+    auto start_time = std::chrono::steady_clock::now();
+    while (true)
+    {
+        auto now = std::chrono::steady_clock::now();
+        if (std::chrono::duration_cast<std::chrono::seconds>(now - start_time).count() > timeout_sec)
+        {
+            std::cerr << "Power off command timed out after " << timeout_sec << " seconds." << std::endl;
+            return false;
+        }
+
+        bosdyn::api::RobotCommandFeedbackRequest feedback_request;
+        feedback_request.set_robot_command_id(cmd_id);
+
+        std::shared_future<bosdyn::client::Result<bosdyn::api::RobotCommandFeedbackResponse>> feedback_result;
+        {
+            std::lock_guard<std::mutex> lock(cmd_client_mute);
+
+            if (cmd_client_ == nullptr)
+            {
+                std::cerr << "Command client detroyed." << std::endl;
+                return false;
+            }
+
+            feedback_result = cmd_client_->RobotCommandFeedbackAsync(feedback_request);
+        };
+        
+        auto feedback_response = feedback_result.get();
+
+        if (!feedback_response.status)
+        {
+            std::cerr << "Error on feedback call: " <<
+                feedback_response.status.DebugString() << std::endl;
+            return false;
+        }
+
+        auto feedback = feedback_response.response;
+        
+        auto status = feedback.feedback().full_body_feedback().safe_power_off_feedback().status();
+
+        if (status == bosdyn::api::SafePowerOffCommand_Feedback_Status::SafePowerOffCommand_Feedback_Status_STATUS_IN_PROGRESS)
+            std::cout << "." << std::flush;
+        else if (status == bosdyn::api::SafePowerOffCommand_Feedback_Status::SafePowerOffCommand_Feedback_Status_STATUS_POWERED_OFF)
+        {
+            std::cout << std::endl;
+            std::cout << "Poweroff up complete." << std::endl;
+            return true;
+        }
+        else
+        {
+            std::cout << std::endl;
+            std::cerr << "Poweroff status unknown or not expected. Stand command failed." << std::endl;
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
 }
 
 int32_t Robot::dockAndCharge()
 {
-    std::cout << "Sit down requested." << std::endl;
+    std::cout << "Dock requested." << std::endl;
 
     auto docking_req_response = docking_client_->DockingCommandBuilder(521,
-        std::chrono::system_clock::now() + std::chrono::seconds(10),
+        std::chrono::system_clock::now() + std::chrono::seconds(40),
         timesync_endpoint_);
     if (!docking_req_response)
     {
@@ -301,35 +601,125 @@ int32_t Robot::dockAndCharge()
     
     auto dock_result = [this, &docking_req]()
     {
-        return docking_client_->DockingCommandAsync(docking_req);
+        return docking_client_->DockingCommand(docking_req);
     }();
 
-    if (!dock_result.get().status)
+    if (!dock_result.status)
     {
-       std::cerr << dock_result.get().status.DebugString() << std::endl;
+       std::cerr << dock_result.status.DebugString() << std::endl;
        return -1;
     }
-    
-    return dock_result.get().response.docking_command_id();
+
+    return dock_result.response.docking_command_id();
 }
 
 bool Robot::setOdom2RmfTransform()
 {
-    return true;
+    bosdyn::api::ListWorldObjectRequest req;
+    req.add_object_type(::bosdyn::api::WorldObjectType::WORLD_OBJECT_DOCK);
+
+    auto wo_list_result = wo_client_->ListWorldObjects(req);
+    if (!wo_list_result.status)
+    {
+        std::cerr << wo_list_result.status.DebugString() << std::endl;
+        return false;
+    }
+
+    auto response = wo_list_result.move();
+
+    for (unsigned int i = 0; i < response.world_objects_size(); i++)
+    {
+        const bosdyn::api::WorldObject& obj = response.world_objects(i);
+
+        std::string frame_name = obj.dock_properties().frame_name_dock();
+
+        if (frame_name == dock_fiducial_frame)
+        {
+            internal_snapshot = obj.transforms_snapshot();
+
+            bosdyn::api::SE3Pose t_offset;
+
+            auto p = t_offset.mutable_position();
+            p->set_x(0);
+            p->set_y(0);
+            p->set_z(0);
+            
+            auto r = t_offset.mutable_rotation();
+            r->set_w(0.0);
+            r->set_x(0.7071068);
+            r->set_y(0.0);
+            r->set_z(0.7071068);
+
+            auto frame_tree_edges = bosdyn::api::AddEdgeToFrameTree(
+                dock_fiducial_frame,
+                charger_offset_frame,
+                t_offset,
+                &internal_snapshot);
+
+            // bosdyn::api::WorldObject world_obj;
+            // world_obj.set_name("ChargerOffsetPoint");
+            // world_obj.set_id(521);
+            // world_obj.mutable_transforms_snapshot()->CopyFrom(internal_snapshot);
+
+            // bosdyn::api::MutateWorldObjectRequest req;
+            // auto mutation = req.mutable_mutation();
+            // mutation->set_action(
+            //     bosdyn::api::MutateWorldObjectRequest_Action::MutateWorldObjectRequest_Action_ACTION_ADD);
+            // mutation->mutable_object()->CopyFrom(world_obj);
+
+            // auto wo_add_response = wo_client_->MutateWorldObjects(req);
+            // std::cout << "--- FRAMES DISPONÍVEIS NA SNAPSHOT ---" << std::endl;
+
+            // for (const auto& edge : internal_snapshot.child_to_parent_edge_map())
+            //     std::cout << "Filho: " << edge.first << " | Pai: " << edge.second.parent_frame_name() << std::endl;
+
+            if (!bosdyn::api::get_a_tform_b(
+                internal_snapshot,
+                charger_offset_frame,
+                bosdyn::api::kVisionFrame,
+                &t_chargeroffset_vision))
+            {
+                std::cerr << "Could not determine the transform from " <<
+                    bosdyn::api::kVisionFrame << " to " << charger_offset_frame << std::endl;
+                return false;
+            }
+
+            if (!bosdyn::api::get_a_tform_b(
+                internal_snapshot,
+                bosdyn::api::kVisionFrame,
+                charger_offset_frame,
+                &t_vision_chargeroffset))
+            {
+                std::cerr << "Could not determine the transform from " <<
+                    charger_offset_frame << " to " << bosdyn::api::kVisionFrame << std::endl;
+                return false;
+            }
+
+            return true;
+        }
+    }
+    
+    return false;
 }
 
 int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
 {
-    bosdyn::api::SE2Pose target_pose;
-    target_pose.set_angle(yaw);
+    bosdyn::api::SE3Pose t_chargeroffset_desired;
 
-    bosdyn::api::Vec2* p = target_pose.mutable_position();
+    auto p = t_chargeroffset_desired.mutable_position();
     p->set_x(x);
     p->set_y(y);
+    p->set_z(0);
+
+    auto q = t_chargeroffset_desired.mutable_rotation();
+    q->CopyFrom(bosdyn::api::FromYaw(yaw));
     
+    bosdyn::api::SE3Pose t_vision_desired = t_vision_chargeroffset * t_chargeroffset_desired; 
+
+    bosdyn::api::SE2Pose target_pose = bosdyn::api::Flatten(t_vision_desired);
+
     auto cmd = bosdyn::client::TrajectoryCommand(
-        target_pose,
-        bosdyn::api::kVisionFrame);
+        target_pose, bosdyn::api::kVisionFrame);
     
     int32_t cmd_id;
 
@@ -356,47 +746,57 @@ void Robot::navigate(const Destination desired_pose, CommandExecution cmd_exec)
     activity_id_ = cmd_exec.identifier();
 
     std::thread t(
-        [cmd_id, &cmd_client_ = cmd_client_, cmd_exec, &cmd_client_mute = cmd_client_mute]() mutable -> void
+        [this, cmd_id, cmd_exec]() mutable -> void
         {
+            std::cout << "Navigating" << std::flush;
             while (cmd_exec.okay())
             {
                 bosdyn::api::RobotCommandFeedbackRequest feedback_request;
                 feedback_request.set_robot_command_id(cmd_id);
-                
-                auto feedback_result = [&cmd_client_ = cmd_client_, &feedback_request, &cmd_client_mute = cmd_client_mute]() -> auto
+
+                std::shared_future<bosdyn::client::Result<bosdyn::api::RobotCommandFeedbackResponse>> feedback_result;
                 {
                     std::lock_guard<std::mutex> lock(cmd_client_mute);
-                    return cmd_client_->RobotCommandFeedbackAsync(feedback_request);
-                }().get();
+                    if (cmd_client_ == nullptr)
+                    {
+                        std::cerr << "Error on feedback call." <<
+                        " Command client has been destroyed." << std::endl;
+                        return;
+                    }
+                    feedback_result = cmd_client_->RobotCommandFeedbackAsync(feedback_request);
+                };
+
+                auto feedback_response = feedback_result.get();
                                 
-                if (!feedback_result.status)
+                if (!feedback_response.status)
                 {
                     std::cerr << "Error on feedback call." <<
                         " Could not get a feedback response." << std::endl;
-                    cmd_exec.finished();
+                    activity_id_ = nullptr;
                     return;
                 }
 
-                auto feedback = feedback_result.move();
+                auto feedback = feedback_response.move();
                 
                 auto status = feedback.feedback().synchronized_feedback().mobility_command_feedback().se2_trajectory_feedback().status();
 
                 if (status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_GOING_TO_GOAL ||
                     status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_NEAR_GOAL)
-                    std::cout << "Navigation in progress..." << std::endl;
+                    std::cout << "." << std::flush;
                 else if (status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_AT_GOAL)
                 {
                     std::cerr << "Navigation successfully accomplished." << std::endl;
                     cmd_exec.finished();
+                    activity_id_ = nullptr;
                     return;
                 }
                 else
                 {
                     std::cerr << "Navigation status unknown or not expected. Navigation failed." << std::endl;
-                    cmd_exec.finished();
+                    activity_id_ = nullptr;
                     return;
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
     );
@@ -434,11 +834,9 @@ void Robot::robotUpdateThread()
         {        
             if (robot_handle_)
                 robot_handle_->update(*rmf_state_, activity_id_);
-            // else
-            //     std::cerr << "Trying to use robot_handle_ while its null." << std::endl;
         }
-        else
-            std::cerr << "Failed to get states." << std::endl;
+        // else
+        //     std::cerr << "Failed to get states." << std::endl;
 
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
@@ -458,24 +856,30 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
     if (!state.response.robot_state().has_kinematic_state() || !state.response.robot_state().has_power_state())
         return nullptr;
 
-    const auto& transform_snapshot = state.response.robot_state().kinematic_state().transforms_snapshot();
-    bosdyn::api::SE2Pose t_odom_body;
-    
-    if (!bosdyn::api::get_a_tform_b(transform_snapshot,
+    const auto& rs_snapshot = state.response.robot_state().kinematic_state().transforms_snapshot();
+
+    bosdyn::api::SE3Pose t_vision_body;
+
+    if (!bosdyn::api::get_a_tform_b(
+        rs_snapshot,
         bosdyn::api::kVisionFrame,
         bosdyn::api::kBodyFrame,
-        &t_odom_body))
+        &t_vision_body))
         return nullptr;
-    
+
+    bosdyn::api::SE3Pose t_chargeroffset_body = t_chargeroffset_vision * t_vision_body;
+
+    bosdyn::api::SE2Pose t_chargeroffset_body_flatten = bosdyn::api::Flatten(t_chargeroffset_body);
+
     const Eigen::Vector3d se2_pose({
-        t_odom_body.position().x(),
-        t_odom_body.position().y(),
-        t_odom_body.angle()
+        t_chargeroffset_body_flatten.position().x(),
+        t_chargeroffset_body_flatten.position().y(),
+        t_chargeroffset_body_flatten.angle()
     });
     
-    const auto& power_state = state.response.robot_state().power_state();
+    std::cout << se2_pose.transpose() << std::endl;
 
-    // std::cerr << se2_pose.transpose() << "\n";
+    const auto& power_state = state.response.robot_state().power_state();
 
     return std::make_unique<RobotState>(
         map_name,
@@ -498,11 +902,29 @@ void Robot::startRobotUpdate()
     robot_update_thread = std::thread(std::bind(&Robot::robotUpdateThread, this));
 }
 
-Robot::~Robot()
+void Robot::quit()
 {
+    std::cerr << "Quitting requested." << std::endl;
+
     if (robot_update_thread.joinable())
     {
         robot_update_running = false;
         robot_update_thread.join();
     }
+
+    powerOff();
+    
+    estop_keep_alive_->StopKeepAliveThread();
+    auto endpoint_degerister_status = estop_endpoint_->Deregister();
+    if (!endpoint_degerister_status)
+        std::cerr << "Could not deregister estop_endpoint: "<< endpoint_degerister_status.DebugString() << std::endl;
+
+    auto return_lease_status = returnBodyLease();
+    if (!return_lease_status)
+        std::cerr << "Could not return body lease: "<< return_lease_status.DebugString() << std::endl;
+}
+
+Robot::~Robot()
+{
+
 }
