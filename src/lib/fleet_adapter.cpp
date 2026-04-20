@@ -58,13 +58,13 @@ void FleetAdapter::initialize()
 
     robot_update_period = 0.1;
 
+    if (!node["rmf_fleet"])
+        exit_with_exception("[ ERROR] Malformed configuration file: rmf_fleet parameter is missing.");
+
     if (node["rmf_fleet"]["robot_state_update_frequency"].IsDefined())
         robot_update_period = 1 / node["rmf_fleet"]["robot_state_update_frequency"].as<double>();
     else
         RCLCPP_WARN(data_->node_->get_logger(), "robot_state_update_frequency not found on configuration file. Using 10 Hz.");
-    
-    if (!node["rmf_fleet"] || !node["rmf_fleet"]["robots"].IsDefined())
-        exit_with_exception("[ ERROR] Parameter rmf_fleet.robots wasn't found.");
 
     auto robots = node["rmf_fleet"]["robots"];
 
