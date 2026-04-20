@@ -3,6 +3,7 @@
 
 #include <memory>
 
+#include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 
@@ -12,6 +13,7 @@
 #include <fleet_adapter/robot.hpp>
 #include <fleet_adapter/data.hpp>
 
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 namespace fleet_adapter
@@ -19,23 +21,22 @@ namespace fleet_adapter
     class FleetAdapter : public std::enable_shared_from_this<FleetAdapter>
     {
         private:
-            std::vector<std::string> ns;
-            std::vector<std::string> name;
-            std::vector<std::string> initial_map_name;
-            std::vector<std::string> charger_name;
-            
+            std::vector<RobotInitParameters> robot_init_params;
             std::vector<std::vector<double>> rmf_pts;
             std::vector<std::vector<double>> odom_pts;
 
             double robot_update_period;
-            
+
+            std::mutex add_robot_mute;
+            std::mutex unordered_mute;
+
             FleetAdapter();
             std::shared_ptr<fleet_adapter::Data> data_;
             void initialize();
 
         public:
-            static std::shared_ptr<FleetAdapter> create();    
             ~FleetAdapter();
+            static std::shared_ptr<FleetAdapter> create();    
             void addRobots();
             void run();
     };
