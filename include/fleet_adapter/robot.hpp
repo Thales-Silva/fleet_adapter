@@ -4,6 +4,8 @@
 #include <memory>
 #include <string>
 #include <mutex>
+#include <thread>
+#include <iostream>
 #include <condition_variable>
 
 #include <tf2/LinearMath/Quaternion.h>
@@ -41,6 +43,7 @@
 #include <bosdyn/api/robot_state.pb.h>
 #include <bosdyn/api/estop.pb.h>
 #include <bosdyn/api/world_object.pb.h>
+#include <bosdyn/api/docking/docking.pb.h>
 
 namespace fleet_adapter
 {
@@ -81,6 +84,7 @@ namespace fleet_adapter
             
             std::mutex cmd_client_mute;
             std::mutex state_client_mute;
+            std::mutex docking_client_mute;
 
             std::string name;
             std::string charger;
@@ -209,6 +213,8 @@ namespace fleet_adapter
                 rclcpp::Node::SharedPtr n_ = nullptr);
 
             int32_t dockAndCharge();
+
+            void dockAndCharge(RobotUpdateHandle::ActionExecution exec);
             
             /** @brief This function sets the local variables to transform vectors
             * between rmf, map and odom coordinate systems.

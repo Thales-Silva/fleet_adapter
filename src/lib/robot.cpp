@@ -1,21 +1,4 @@
-#include <bosdyn/api/geometry.pb.h>
-#include <bosdyn/api/lease.pb.h>
-#include <bosdyn/api/world_object.pb.h>
-#include <bosdyn/client/docking/docking_client.h>
-#include <bosdyn/client/robot_command/robot_command_builder.h>
-#include <bosdyn/client/service_client/result.h>
-#include <bosdyn/client/world_objects/world_object_client.h>
-#include <bosdyn/math/api_common_frames.h>
-#include <bosdyn/math/frame_helpers.h>
-#include <bosdyn/math/proto_math.h>
-#include <cstddef>
 #include <fleet_adapter/robot.hpp>
-#include <future>
-#include <iostream>
-#include <chrono>
-#include <ostream>
-#include <string>
-#include <thread>
 
 using bosdyn::client::CreateStandardSDK;
 using bosdyn::client::RobotStateResultType;
@@ -60,14 +43,7 @@ bool Robot::initialize(const RobotInitParameters& param,
         return false;
     }
 
-    // if (!standUp())
-    // {
-    //     std::cerr << "Initialization failed."
-    //         " Standup failed: " << status.DebugString() << std::endl;
-    //     return false;
-    // }
-        
-    // startRobotUpdate();
+    startRobotUpdate();
     
     return true;
 }
@@ -540,7 +516,7 @@ bool Robot::powerOff(const unsigned int timeout_sec)
         bosdyn::api::RobotCommandFeedbackRequest feedback_request;
         feedback_request.set_robot_command_id(cmd_id);
 
-        std::shared_future<bosdyn::client::Result<bosdyn::api::RobotCommandFeedbackResponse>> feedback_result;
+        std::shared_future<bosdyn::client::Result<bosdyn::api::RobotCommandFeedbackResponse>> feedback_future_result;
         {
             std::lock_guard<std::mutex> lock(cmd_client_mute);
 
@@ -550,21 +526,21 @@ bool Robot::powerOff(const unsigned int timeout_sec)
                 return false;
             }
 
-            feedback_result = cmd_client_->RobotCommandFeedbackAsync(feedback_request);
+            feedback_future_result = cmd_client_->RobotCommandFeedbackAsync(feedback_request);
         };
         
-        auto feedback_response = feedback_result.get();
+        auto feedback_result = feedback_future_result.get();
 
-        if (!feedback_response.status)
+        if (!feedback_result.status)
         {
             std::cerr << "Error on feedback call: " <<
-                feedback_response.status.DebugString() << std::endl;
+                feedback_result.status.DebugString() << std::endl;
             return false;
         }
 
-        auto feedback = feedback_response.response;
+        auto feedback_response = feedback_result.response;
         
-        auto status = feedback.feedback().full_body_feedback().safe_power_off_feedback().status();
+        auto status = feedback_response.feedback().full_body_feedback().safe_power_off_feedback().status();
 
         if (status == bosdyn::api::SafePowerOffCommand_Feedback_Status::SafePowerOffCommand_Feedback_Status_STATUS_IN_PROGRESS)
             std::cout << "." << std::flush;
@@ -588,29 +564,87 @@ int32_t Robot::dockAndCharge()
 {
     std::cout << "Dock requested." << std::endl;
 
-    auto docking_req_response = docking_client_->DockingCommandBuilder(521,
-        std::chrono::system_clock::now() + std::chrono::seconds(40),
-        timesync_endpoint_);
-    if (!docking_req_response)
+    bosdyn::client::Result<bosdyn::api::docking::DockingCommandRequest> docking_req_result;
     {
-        std::cerr << docking_req_response.status.DebugString() << std::endl;
+        std::lock_guard<std::mutex> lock(docking_client_mute);
+        docking_req_result = docking_client_->DockingCommandBuilder(
+            521,
+            std::chrono::system_clock::now() + std::chrono::seconds(40),
+            timesync_endpoint_);
+    }
+    
+    if (!docking_req_result.status)
+    {
+        std::cerr << docking_req_result.status.DebugString() << std::endl;
         return -1;
     }
 
-    auto docking_req = docking_req_response.move();
+    auto docking_req = docking_req_result.move();
     
-    auto dock_result = [this, &docking_req]()
+    std::shared_future<bosdyn::client::Result<bosdyn::api::docking::DockingCommandResponse>> dock_cmd_future_result;
     {
-        return docking_client_->DockingCommand(docking_req);
-    }();
+        std::lock_guard<std::mutex> lock(docking_client_mute);
+        dock_cmd_future_result = docking_client_->DockingCommandAsync(docking_req);
+    };
 
-    if (!dock_result.status)
+    auto dock_cmd_result = dock_cmd_future_result.get();
+
+    if (!dock_cmd_result.status)
     {
-       std::cerr << dock_result.status.DebugString() << std::endl;
+       std::cerr << dock_cmd_result.status.DebugString() << std::endl;
        return -1;
     }
 
-    return dock_result.response.docking_command_id();
+    return dock_cmd_result.response.docking_command_id();
+}
+
+void Robot::dockAndCharge(RobotUpdateHandle::ActionExecution act_exec)
+{
+    auto id = dockAndCharge();
+
+    activity_id_ = act_exec.identifier();
+
+    std::thread t(
+        [this, id, act_exec]() mutable -> void
+        {
+            while (act_exec.okay())
+            {
+                std::shared_future<bosdyn::client::Result<bosdyn::api::docking::DockingCommandFeedbackResponse>> feedback_future_result;
+                {
+                    std::lock_guard<std::mutex> lock(docking_client_mute);
+                    feedback_future_result = docking_client_->DockingCommandFeedbackAsync(id);
+                }
+                
+                auto feedback_result = feedback_future_result.get();
+
+                if (!feedback_result.status)
+                {
+                    std::cerr << feedback_result.status.DebugString() << std::endl;
+                    act_exec.error(feedback_result.status.DebugString());
+                    activity_id_ = nullptr;
+                }
+
+                auto feedback_response = feedback_result.move();
+
+                auto status = feedback_response.status();
+
+                if (status == bosdyn::api::docking::DockingCommandFeedbackResponse::STATUS_IN_PROGRESS)
+                    act_exec.underway("Docking in progress.");
+                else if (status == bosdyn::api::docking::DockingCommandFeedbackResponse::STATUS_DOCKED)
+                {
+                    act_exec.finished();
+                    activity_id_ = nullptr;
+                }
+                else
+                {
+                    act_exec.error("Docking state incorrect or unexpected. Docking failed.");
+                    activity_id_ = nullptr;
+                }
+            }
+        }
+    );
+
+    t.detach();
 }
 
 bool Robot::setOdom2RmfTransform()
@@ -655,23 +689,6 @@ bool Robot::setOdom2RmfTransform()
                 charger_offset_frame,
                 t_offset,
                 &internal_snapshot);
-
-            // bosdyn::api::WorldObject world_obj;
-            // world_obj.set_name("ChargerOffsetPoint");
-            // world_obj.set_id(521);
-            // world_obj.mutable_transforms_snapshot()->CopyFrom(internal_snapshot);
-
-            // bosdyn::api::MutateWorldObjectRequest req;
-            // auto mutation = req.mutable_mutation();
-            // mutation->set_action(
-            //     bosdyn::api::MutateWorldObjectRequest_Action::MutateWorldObjectRequest_Action_ACTION_ADD);
-            // mutation->mutable_object()->CopyFrom(world_obj);
-
-            // auto wo_add_response = wo_client_->MutateWorldObjects(req);
-            // std::cout << "--- FRAMES DISPONÍVEIS NA SNAPSHOT ---" << std::endl;
-
-            // for (const auto& edge : internal_snapshot.child_to_parent_edge_map())
-            //     std::cout << "Filho: " << edge.first << " | Pai: " << edge.second.parent_frame_name() << std::endl;
 
             if (!bosdyn::api::get_a_tform_b(
                 internal_snapshot,
@@ -728,7 +745,7 @@ int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
     {
         std::cerr << "Command failed. Could not move to the desired pose." << std::endl;
         return -1;
-    }        
+    }
 
     return cmd_id;
 }

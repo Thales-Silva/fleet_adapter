@@ -1,6 +1,5 @@
-#include "fleet_adapter/definitions.hpp"
+#include <cassert>
 #include <fleet_adapter/fleet_adapter.hpp>
-#include <mutex>
 #include <rclcpp/executors.hpp>
 
 using namespace fleet_adapter;
@@ -76,11 +75,13 @@ void FleetAdapter::initialize()
             
             RobotInitParameters params;
             params.robot_name = i->first.as<std::string>();
+            
             /* These are optional parameters */
             params.robot_ns = robot_i["namespace"].IsDefined() ? robot_i["namespace"].as<std::string>() : "";
             params.host_ip = robot_i["host_ip"].IsDefined() ? robot_i["host_ip"].as<std::string>() : "";
             params.username = robot_i["username"].IsDefined() ? robot_i["username"].as<std::string>() : "";
             params.password = robot_i["password"].IsDefined() ? robot_i["password"].as<std::string>() : "";
+
             /* These are essential parameters */
             params.initial_map_name = robot_i["initial_map"].as<std::string>();
             params.charger_name = robot_i["charger"].as<std::string>();
@@ -107,7 +108,8 @@ void FleetAdapter::initialize()
 
 void FleetAdapter::addRobots()
 {    
-    auto add_robot = [this, data = data_](const RobotInitParameters param,
+    auto add_robot = [this, data = data_](
+        const RobotInitParameters param,
         rclcpp::Node::SharedPtr n_,
         std::vector<std::vector<double>> rmf_points,
         std::vector<std::vector<double>> odom_points) -> void
@@ -138,15 +140,16 @@ void FleetAdapter::addRobots()
                 const nlohmann::json& description,
                 RobotUpdateHandle::ActionExecution execution) -> void
             {
-                // if (auto r = weak_robot.lock())
-                //     r->dockAndCharge();
+                if (category.compare("dock") == 0)
+                    if (auto r = weak_robot.lock())
+                        r->dockAndCharge(execution);
             }
         );
 
         if (!robot->setOdom2RmfTransform())
         {
             RCLCPP_ERROR(data->node_->get_logger(), "Failed to set a transform between "
-                "Odometry and RMF coordinate frames. "
+                "odometry and RMF coordinate frames. "
                 "Robot [%s] could not be added to the fleet.", param.robot_name.c_str());
             return;
         }
@@ -168,7 +171,8 @@ void FleetAdapter::addRobots()
         
         {
             std::lock_guard<std::mutex> lock(add_robot_mute);
-            robot->getRobotHandlePtr() = data->fleet_handle_->add_robot(robot->getName(),
+            robot->getRobotHandlePtr() = data->fleet_handle_->add_robot(
+                robot->getName(),
                 *state,
                 robot_config,
                 robot_cbs);
