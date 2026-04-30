@@ -1,11 +1,8 @@
-#include "fleet_adapter/definitions.hpp"
-#include <chrono>
 #include <fleet_adapter/robot.hpp>
 
 #include <csignal>
 #include <condition_variable>
 #include <mutex>
-#include <thread>
 
 std::condition_variable cv;
 std::mutex m;
@@ -34,7 +31,10 @@ int main(int argc, char* argv[])
     if ( robot.initialize(param, nullptr) )
     {
         if ( robot.setOdom2RmfTransform() )
+        {
             robot.startRobotUpdate();
+            robot.move2SE2Pose(0.70, 0, 0);
+        }        
     }        
 
     r = &robot;

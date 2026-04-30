@@ -1,4 +1,8 @@
+#include <bosdyn/api/docking/docking.pb.h>
+#include <bosdyn/client/service_client/result.h>
 #include <fleet_adapter/robot.hpp>
+#include <iostream>
+#include <mutex>
 
 using bosdyn::client::CreateStandardSDK;
 using bosdyn::client::RobotStateResultType;
@@ -647,6 +651,29 @@ void Robot::rmfDockAndCharge(RobotUpdateHandle::ActionExecution act_exec)
     t.detach();
 }
 
+bosdyn::api::docking::DockState::DockedStatus Robot::getDockStatus()
+{
+   bosdyn::client::Result<bosdyn::api::docking::GetDockingStateResponse> docking_state_result;
+    {
+        std::lock_guard<std::mutex> lock(docking_client_mute);
+        if (docking_client_ == nullptr)
+        {
+            std::cerr << "docking_client_ has been destryed." << std::endl;
+            return bosdyn::api::docking::DockState::DOCK_STATUS_UNKNOWN;
+        }
+    
+        docking_state_result = docking_client_->GetDockingState();
+    }
+
+    if (!docking_state_result.status)
+    {
+        std::cerr << docking_state_result.status.DebugString() << std::endl;
+        return bosdyn::api::docking::DockState::DOCK_STATUS_UNKNOWN;
+    }
+
+    return docking_state_result.response.dock_state().status();        
+}
+
 bool Robot::setOdom2RmfTransform()
 {
     bosdyn::api::ListWorldObjectRequest req;
@@ -671,19 +698,18 @@ bool Robot::setOdom2RmfTransform()
         {
             internal_snapshot = obj.transforms_snapshot();
 
+            /*The dock April Tag is not like an ordinary tag, where the z axis is pointing out the tag surface.
+            * Instead, it has the x axis pointing inside the tag surface, with the z axis pointing upwards. As
+            * such, the coordinate system located 1.2 m away from the tag, and with the x out of the surface can
+            * be defined by just rotating the z axis by 180 degrees.
+            */
             bosdyn::api::SE3Pose t_offset;
-
             auto p = t_offset.mutable_position();
             p->set_x(-1.2);
             p->set_y(0.0);
             p->set_z(0.0);
             
             auto r = t_offset.mutable_rotation();
-            // r->set_w(0.0);
-            // r->set_x(0.7071068);
-            // r->set_y(0.0);
-            // r->set_z(0.7071068);
-
             r->set_w(0.0);
             r->set_x(0.0);
             r->set_y(0.0);
@@ -720,12 +746,17 @@ bool Robot::setOdom2RmfTransform()
             return true;
         }
     }
+
+    std::cerr << "Could not set transform between RMF and odometry." << std::endl;
     
     return false;
 }
 
 int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
 {
+    if (getDockStatus() == bosdyn::api::docking::DockState::DOCK_STATUS_DOCKED)
+        standUp();
+
     bosdyn::api::SE3Pose t_chargeroffset_desired;
 
     auto p = t_chargeroffset_desired.mutable_position();

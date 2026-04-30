@@ -215,6 +215,8 @@ namespace fleet_adapter
             int32_t dockAndCharge();
 
             void rmfDockAndCharge(RobotUpdateHandle::ActionExecution exec);
+
+            bosdyn::api::docking::DockState::DockedStatus getDockStatus();
             
             /** @brief This function sets the local variables to transform vectors
             * between rmf, map and odom coordinate systems.
