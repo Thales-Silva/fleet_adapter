@@ -142,7 +142,7 @@ void FleetAdapter::addRobots()
             {
                 if (category.compare("dock") == 0)
                     if (auto r = weak_robot.lock())
-                        r->dockAndCharge(execution);
+                        r->rmfDockAndCharge(execution);
             }
         );
 
@@ -188,8 +188,12 @@ void FleetAdapter::addRobots()
 
     for (size_t i = 0; i != robot_init_params.size(); i++)
         data_->threads.push_back(
-            std::thread(add_robot, robot_init_params[i], data_->node_, rmf_pts, odom_pts)
-        );
+            std::thread(
+                add_robot,
+                robot_init_params[i],
+                data_->node_,
+                rmf_pts,
+                odom_pts));
 }
 
 void FleetAdapter::run()

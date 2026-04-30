@@ -598,7 +598,7 @@ int32_t Robot::dockAndCharge()
     return dock_cmd_result.response.docking_command_id();
 }
 
-void Robot::dockAndCharge(RobotUpdateHandle::ActionExecution act_exec)
+void Robot::rmfDockAndCharge(RobotUpdateHandle::ActionExecution act_exec)
 {
     auto id = dockAndCharge();
 
@@ -674,15 +674,20 @@ bool Robot::setOdom2RmfTransform()
             bosdyn::api::SE3Pose t_offset;
 
             auto p = t_offset.mutable_position();
-            p->set_x(0);
-            p->set_y(0);
-            p->set_z(0);
+            p->set_x(-1.2);
+            p->set_y(0.0);
+            p->set_z(0.0);
             
             auto r = t_offset.mutable_rotation();
+            // r->set_w(0.0);
+            // r->set_x(0.7071068);
+            // r->set_y(0.0);
+            // r->set_z(0.7071068);
+
             r->set_w(0.0);
-            r->set_x(0.7071068);
+            r->set_x(0.0);
             r->set_y(0.0);
-            r->set_z(0.7071068);
+            r->set_z(-1.0);
 
             auto frame_tree_edges = bosdyn::api::AddEdgeToFrameTree(
                 dock_fiducial_frame,
@@ -855,7 +860,7 @@ void Robot::robotUpdateThread()
         // else
         //     std::cerr << "Failed to get states." << std::endl;
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
     return;
 }
@@ -921,14 +926,12 @@ void Robot::startRobotUpdate()
 
 void Robot::quit()
 {
-    std::cerr << "Quitting requested." << std::endl;
+    std::cerr << "Quit requested." << std::endl;
 
+    robot_update_running = false;
     if (robot_update_thread.joinable())
-    {
-        robot_update_running = false;
         robot_update_thread.join();
-    }
-
+    
     powerOff();
     
     estop_keep_alive_->StopKeepAliveThread();

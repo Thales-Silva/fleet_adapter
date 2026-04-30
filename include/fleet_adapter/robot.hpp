@@ -214,7 +214,7 @@ namespace fleet_adapter
 
             int32_t dockAndCharge();
 
-            void dockAndCharge(RobotUpdateHandle::ActionExecution exec);
+            void rmfDockAndCharge(RobotUpdateHandle::ActionExecution exec);
             
             /** @brief This function sets the local variables to transform vectors
             * between rmf, map and odom coordinate systems.
