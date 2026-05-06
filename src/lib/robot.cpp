@@ -1,5 +1,9 @@
+#include "fleet_adapter/definitions.hpp"
+#include <Eigen/src/Core/Matrix.h>
 #include <bosdyn/api/docking/docking.pb.h>
+#include <bosdyn/api/geometry.pb.h>
 #include <bosdyn/client/service_client/result.h>
+#include <bosdyn/math/proto_math.h>
 #include <fleet_adapter/robot.hpp>
 #include <iostream>
 #include <mutex>
@@ -743,6 +747,25 @@ bool Robot::setOdom2RmfTransform()
                 return false;
             }
 
+            auto p_rmf_charger = t_rmf_chargeroffset.mutable_position();
+            p_rmf_charger->set_x(3.5031);
+            p_rmf_charger->set_y(-1.8943);
+            
+            auto r_rmf_charger = t_rmf_chargeroffset.mutable_rotation();
+            r_rmf_charger->set_w(0.0);
+            r_rmf_charger->set_x(0.0);
+            r_rmf_charger->set_y(0.0);
+            r_rmf_charger->set_z(-1.0);
+
+            auto q = bosdyn::api::EigenFromApiProto(*r_rmf_charger);
+            auto pos = bosdyn::api::EigenFromApiProto(*p_rmf_charger);
+
+            auto q_inv = q.inverse();
+            Eigen::Vector3d pos_inv = -q.inverse()._transformVector(pos);
+
+            *t_chargeroffset_rmf.mutable_rotation() = bosdyn::api::EigenToApiProto(q_inv); 
+            *t_chargeroffset_rmf.mutable_position() = bosdyn::api::EigenToApiProtoVector(pos_inv); 
+
             return true;
         }
     }
@@ -757,18 +780,17 @@ int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
     if (getDockStatus() == bosdyn::api::docking::DockState::DOCK_STATUS_DOCKED)
         standUp();
 
-    bosdyn::api::SE3Pose t_chargeroffset_desired;
+    bosdyn::api::SE3Pose t_rmf_desired;
 
-    auto p = t_chargeroffset_desired.mutable_position();
+    auto p = t_rmf_desired.mutable_position();
     p->set_x(x);
     p->set_y(y);
     p->set_z(0);
 
-    auto q = t_chargeroffset_desired.mutable_rotation();
+    auto q = t_rmf_desired.mutable_rotation();
     q->CopyFrom(bosdyn::api::FromYaw(yaw));
     
-    bosdyn::api::SE3Pose t_vision_desired = t_vision_chargeroffset * t_chargeroffset_desired; 
-
+    bosdyn::api::SE3Pose t_vision_desired = t_vision_chargeroffset * t_chargeroffset_rmf * t_rmf_desired;
     bosdyn::api::SE2Pose target_pose = bosdyn::api::Flatten(t_vision_desired);
 
     auto cmd = bosdyn::client::TrajectoryCommand(
@@ -788,6 +810,14 @@ int32_t Robot::move2SE2Pose(const double &x, const double &y, const double &yaw)
 
 void Robot::navigate(const Destination desired_pose, CommandExecution cmd_exec)
 {
+    /* This would be an alternative in case the dock finishing request approach doesn't work
+    check if the waypoint name is the docking stations'. Case it is, use the dockAndCharge
+    method.
+
+    if (desired_pose.name().compare(name + "charger") == 0)
+        dockAndCharge();
+    */
+
     auto cmd_id = move2SE2Pose(
         desired_pose.position().x(),
         desired_pose.position().y(),
@@ -921,16 +951,16 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
         return nullptr;
 
     bosdyn::api::SE3Pose t_chargeroffset_body = t_chargeroffset_vision * t_vision_body;
-
-    bosdyn::api::SE2Pose t_chargeroffset_body_flatten = bosdyn::api::Flatten(t_chargeroffset_body);
+    bosdyn::api::SE3Pose t_rmf_body = t_rmf_chargeroffset * t_chargeroffset_body;
+    bosdyn::api::SE2Pose t_rmf_body_flatten = bosdyn::api::Flatten(t_rmf_body);
 
     const Eigen::Vector3d se2_pose({
-        t_chargeroffset_body_flatten.position().x(),
-        t_chargeroffset_body_flatten.position().y(),
-        t_chargeroffset_body_flatten.angle()
+        t_rmf_body_flatten.position().x(),
+        t_rmf_body_flatten.position().y(),
+        t_rmf_body_flatten.angle()
     });
     
-    std::cout << se2_pose.transpose() << std::endl;
+    // std::cout << se2_pose.transpose() << std::endl;
 
     const auto& power_state = state.response.robot_state().power_state();
 

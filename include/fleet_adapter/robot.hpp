@@ -70,6 +70,8 @@ namespace fleet_adapter
             bosdyn::api::FrameTreeSnapshot internal_snapshot;
             bosdyn::api::SE3Pose t_vision_chargeroffset;
             bosdyn::api::SE3Pose t_chargeroffset_vision;
+            bosdyn::api::SE3Pose t_rmf_chargeroffset;
+            bosdyn::api::SE3Pose t_chargeroffset_rmf;
 
             rclcpp::Node::SharedPtr node_;
 

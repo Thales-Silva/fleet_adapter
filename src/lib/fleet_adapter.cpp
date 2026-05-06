@@ -38,9 +38,13 @@ void FleetAdapter::initialize()
     if (nav_graph_path.empty())
         exit_with_exception("[ ERROR] No parameter nav_graph_path wasn't found in launch file.");
 
+    std::cerr << "Antes do from_config_files" << std::endl;
+
     std::string server_uri = data_->node_->declare_parameter<std::string>("server_uri", std::string(""));
     auto config = server_uri.empty() ? EasyFullControl::FleetConfiguration::from_config_files(fleet_config_path, nav_graph_path) :
         EasyFullControl::FleetConfiguration::from_config_files(fleet_config_path, nav_graph_path, server_uri); 
+    
+    std::cerr << "Depois do from_config_files" << std::endl;
     
     if (!config.has_value())
         exit_with_exception("[ ERROR] Failed to load fleet_config_path and/or nav_graph_path.");
