@@ -144,9 +144,9 @@ void FleetAdapter::addRobots()
                 const nlohmann::json& description,
                 RobotUpdateHandle::ActionExecution execution) -> void
             {
-                if (category.compare("dock") == 0)
-                    if (auto r = weak_robot.lock())
-                        r->rmfDockAndCharge(execution);
+                // if (category.compare("dock") == 0)
+                //     if (auto r = weak_robot.lock())
+                //         r->rmfDockAndCharge(execution);
             }
         );
 

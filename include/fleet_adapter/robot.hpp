@@ -216,7 +216,7 @@ namespace fleet_adapter
 
             int32_t dockAndCharge();
 
-            void rmfDockAndCharge(RobotUpdateHandle::ActionExecution exec);
+            void rmfDockAndCharge(CommandExecution cmd_exec);
 
             bosdyn::api::docking::DockState::DockedStatus getDockStatus();
             

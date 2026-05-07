@@ -27,6 +27,7 @@ Robot::Robot() :
 bool Robot::initialize(const RobotInitParameters& param,
     rclcpp::Node::SharedPtr n_)
 {
+    name = param.robot_name;
     charger = param.charger_name;
     map_name = param.initial_map_name;
 
@@ -345,6 +346,10 @@ bool Robot::standUp(const unsigned int timeout_sec)
 {
     std::cout << "Stand up requested." << std::endl;
 
+    // auto power_on_status = robot_->PowerOnMotors(std::chrono::seconds(10));
+    // // if (!power_on_status)
+    // //     return power_on_status.Chain("PowerOn failed.");
+
     auto cmd = bosdyn::client::StandCommand();
 
     auto cmd_id = sendCommand(cmd);
@@ -606,16 +611,16 @@ int32_t Robot::dockAndCharge()
     return dock_cmd_result.response.docking_command_id();
 }
 
-void Robot::rmfDockAndCharge(RobotUpdateHandle::ActionExecution act_exec)
+void Robot::rmfDockAndCharge(CommandExecution cmd_exec)
 {
     auto id = dockAndCharge();
 
-    activity_id_ = act_exec.identifier();
+    activity_id_ = cmd_exec.identifier();
 
     std::thread t(
-        [this, id, act_exec]() mutable -> void
+        [this, id, cmd_exec]() mutable -> void
         {
-            while (act_exec.okay())
+            while (cmd_exec.okay())
             {
                 std::shared_future<bosdyn::client::Result<bosdyn::api::docking::DockingCommandFeedbackResponse>> feedback_future_result;
                 {
@@ -628,7 +633,6 @@ void Robot::rmfDockAndCharge(RobotUpdateHandle::ActionExecution act_exec)
                 if (!feedback_result.status)
                 {
                     std::cerr << feedback_result.status.DebugString() << std::endl;
-                    act_exec.error(feedback_result.status.DebugString());
                     activity_id_ = nullptr;
                 }
 
@@ -637,15 +641,15 @@ void Robot::rmfDockAndCharge(RobotUpdateHandle::ActionExecution act_exec)
                 auto status = feedback_response.status();
 
                 if (status == bosdyn::api::docking::DockingCommandFeedbackResponse::STATUS_IN_PROGRESS)
-                    act_exec.underway("Docking in progress.");
+                    std::cout << "Docking in progress." << std::endl;
                 else if (status == bosdyn::api::docking::DockingCommandFeedbackResponse::STATUS_DOCKED)
                 {
-                    act_exec.finished();
+                    cmd_exec.finished();
                     activity_id_ = nullptr;
                 }
                 else
                 {
-                    act_exec.error("Docking state incorrect or unexpected. Docking failed.");
+                    std::cerr << "Docking state incorrect or unexpected. Docking failed." << std::endl;
                     activity_id_ = nullptr;
                 }
             }
@@ -813,11 +817,7 @@ void Robot::navigate(const Destination desired_pose, CommandExecution cmd_exec)
     /* This would be an alternative in case the dock finishing request approach doesn't work
     check if the waypoint name is the docking stations'. Case it is, use the dockAndCharge
     method.
-
-    if (desired_pose.name().compare(name + "charger") == 0)
-        dockAndCharge();
     */
-
     auto cmd_id = move2SE2Pose(
         desired_pose.position().x(),
         desired_pose.position().y(),
@@ -829,7 +829,7 @@ void Robot::navigate(const Destination desired_pose, CommandExecution cmd_exec)
     activity_id_ = cmd_exec.identifier();
 
     std::thread t(
-        [this, cmd_id, cmd_exec]() mutable -> void
+        [this, cmd_id, cmd_exec, point_name = desired_pose.name()]() mutable -> void
         {
             std::cout << "Navigating" << std::flush;
             while (cmd_exec.okay())
@@ -843,7 +843,7 @@ void Robot::navigate(const Destination desired_pose, CommandExecution cmd_exec)
                     if (cmd_client_ == nullptr)
                     {
                         std::cerr << "Error on feedback call." <<
-                        " Command client has been destroyed." << std::endl;
+                            " Command client has been destroyed." << std::endl;
                         return;
                     }
                     feedback_result = cmd_client_->RobotCommandFeedbackAsync(feedback_request);
@@ -864,13 +864,18 @@ void Robot::navigate(const Destination desired_pose, CommandExecution cmd_exec)
                 auto status = feedback.feedback().synchronized_feedback().mobility_command_feedback().se2_trajectory_feedback().status();
 
                 if (status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_GOING_TO_GOAL ||
-                    status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_NEAR_GOAL)
+                    status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_NEAR_GOAL ||
+                    status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_IN_PROGRESS)
                     std::cout << "." << std::flush;
                 else if (status == bosdyn::api::SE2TrajectoryCommand::Feedback::STATUS_AT_GOAL)
                 {
                     std::cerr << "Navigation successfully accomplished." << std::endl;
                     cmd_exec.finished();
                     activity_id_ = nullptr;
+
+                    if (point_name.compare(charger) == 0)
+                        rmfDockAndCharge(cmd_exec);
+
                     return;
                 }
                 else
@@ -960,8 +965,6 @@ const std::unique_ptr<RobotState> Robot::getRmfRobotStates()
         t_rmf_body_flatten.angle()
     });
     
-    // std::cout << se2_pose.transpose() << std::endl;
-
     const auto& power_state = state.response.robot_state().power_state();
 
     return std::make_unique<RobotState>(
