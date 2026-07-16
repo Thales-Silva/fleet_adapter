@@ -71,9 +71,6 @@ namespace fleet_adapter
             bosdyn::api::SE3Pose t_chargeroffset_rmf;
 
             rclcpp::Node::SharedPtr node_;
-
-            std::condition_variable odom_cv;
-            std::atomic<bool> odom_rcv;
             
             std::thread robot_update_thread;
             std::thread t_map_odom_thread;
