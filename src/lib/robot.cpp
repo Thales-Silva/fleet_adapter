@@ -15,7 +15,6 @@ using bosdyn::client::RobotStateResultType;
 using namespace fleet_adapter;
 
 Robot::Robot() :
-    odom_rcv(false),
     robot_update_running(false),
     name("adapter"),
     charger(""),
