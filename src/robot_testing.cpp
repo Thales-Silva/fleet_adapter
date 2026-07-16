@@ -5,15 +5,15 @@
 #include <mutex>
 
 std::condition_variable cv;
-std::mutex m;
+std::mutex cv_mute;
+
 bool shutdown_requested = false;
-fleet_adapter::Robot* r;
 
 void signal_handler(int)
 {
     shutdown_requested = true;
 
-    std::lock_guard<std::mutex> lock(m);
+    std::lock_guard<std::mutex> lock(cv_mute);
     cv.notify_one();
 }
 
@@ -31,21 +31,15 @@ int main(int argc, char* argv[])
     if ( robot.initialize(param, nullptr) )
     {
         if ( robot.setOdom2RmfTransform() )
-        {
             robot.startRobotUpdate();
-            robot.move2SE2Pose(0.70, 0, 0);
-        }        
     }        
 
-    r = &robot;
-    
-    std::unique_lock<std::mutex> lock(m);
+    std::unique_lock<std::mutex> lock(cv_mute);
     cv.wait(lock, [] { 
         return shutdown_requested;
     });
 
-    if ( r != nullptr )
-        r->quit();
+    robot.quit();
 
     return 0;
 }

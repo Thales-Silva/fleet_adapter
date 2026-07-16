@@ -1,6 +1,7 @@
 #include <cassert>
 #include <fleet_adapter/fleet_adapter.hpp>
 #include <rclcpp/executors.hpp>
+#include <rclcpp/logging.hpp>
 
 using namespace fleet_adapter;
 
@@ -205,6 +206,23 @@ void FleetAdapter::run()
     data_->adapter_->wait();
 }
 
+void FleetAdapter::quit()
+{
+    RCLCPP_WARN(data_->node_->get_logger(), "Fleet adapter is shutting down!");
+
+    if (data_)
+    {
+        data_->adapter_->stop();
+        
+        for (auto& r: data_->robots)
+            r.second->quit();
+
+        for (auto& t : data_->threads) 
+            if (t.joinable()) 
+                t.join();
+    }
+}
+
 FleetAdapter::FleetAdapter()
 {
 
@@ -212,8 +230,5 @@ FleetAdapter::FleetAdapter()
 
 FleetAdapter::~FleetAdapter()
 {
-    if (data_) 
-        for (auto& t : data_->threads) 
-            if (t.joinable()) 
-                t.join();
+    
 }

@@ -39,6 +39,7 @@ namespace fleet_adapter
             static std::shared_ptr<FleetAdapter> create();    
             void addRobots();
             void run();
+            void quit();
     };
 }
 

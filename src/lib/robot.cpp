@@ -2,6 +2,7 @@
 #include <Eigen/src/Core/Matrix.h>
 #include <bosdyn/api/docking/docking.pb.h>
 #include <bosdyn/api/geometry.pb.h>
+#include <bosdyn/api/robot_state.pb.h>
 #include <bosdyn/client/service_client/result.h>
 #include <bosdyn/math/proto_math.h>
 #include <fleet_adapter/robot.hpp>
@@ -345,10 +346,6 @@ int32_t Robot::sendSyncCommand(bosdyn::api::RobotCommand &cmd,
 bool Robot::standUp(const unsigned int timeout_sec)
 {
     std::cout << "Stand up requested." << std::endl;
-
-    // auto power_on_status = robot_->PowerOnMotors(std::chrono::seconds(10));
-    // // if (!power_on_status)
-    // //     return power_on_status.Chain("PowerOn failed.");
 
     auto cmd = bosdyn::client::StandCommand();
 
@@ -1010,5 +1007,4 @@ void Robot::quit()
 
 Robot::~Robot()
 {
-
 }
