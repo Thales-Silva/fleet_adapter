@@ -1,11 +1,11 @@
 #include <fleet_adapter/fleet_adapter.hpp>
+#include <rclcpp/utilities.hpp>
 
 #include <csignal>
 #include <condition_variable>
 
 #include <memory>
 #include <mutex>
-#include <rclcpp/utilities.hpp>
 #include <thread>
 
 std::condition_variable cv;

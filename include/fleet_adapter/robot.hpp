@@ -8,9 +8,6 @@
 #include <iostream>
 #include <condition_variable>
 
-#include <tf2/LinearMath/Quaternion.h>
-#include <tf2/exceptions.hpp>
-
 #include <fleet_adapter/definitions.hpp>
 
 #include <bosdyn/client/robot/robot.h>

@@ -5,7 +5,6 @@
 
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
-#include <rclcpp_action/rclcpp_action.hpp>
 
 #include <rmf_fleet_adapter/agv/EasyFullControl.hpp>
 
